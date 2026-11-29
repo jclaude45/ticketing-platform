@@ -85,9 +85,9 @@ export class RealtimeGateway
     if (user.role === 'CONTROLLER') {
       const assignment = await this.prisma.controllerEvent.findUnique({
         where: { controllerId_eventId: { controllerId: user.sub, eventId } },
-        select: { id: true },
+        select: { acceptedAt: true },
       });
-      return !!assignment;
+      return !!assignment?.acceptedAt;
     }
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { organizerId: true } });
     if (!event) return false;

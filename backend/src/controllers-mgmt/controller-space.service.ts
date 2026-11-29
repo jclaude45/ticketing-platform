@@ -47,8 +47,9 @@ export class ControllerSpaceService {
   }
 
   async listEvents(controllerId: string) {
+    // Invitations not accepted yet are not theirs to scan
     const assignments = await this.prisma.controllerEvent.findMany({
-      where: { controllerId },
+      where: { controllerId, acceptedAt: { not: null } },
       select: { assignedAt: true, event: { select: EVENT_FIELDS } },
       orderBy: { event: { startDate: 'asc' } },
     });
@@ -59,9 +60,9 @@ export class ControllerSpaceService {
     const assignment = await this.prisma.controllerEvent.findUnique({
       where: { controllerId_eventId: { controllerId, eventId } },
       // No banner here: this view is polled and base64 banners weigh ~100KB+
-      select: { assignedAt: true, event: { select: { ...EVENT_FIELDS, bannerUrl: false } } },
+      select: { assignedAt: true, acceptedAt: true, event: { select: { ...EVENT_FIELDS, bannerUrl: false } } },
     });
-    if (!assignment) throw new ForbiddenException("Vous n'êtes pas assigné(e) à cet événement");
+    if (!assignment?.acceptedAt) throw new ForbiddenException("Vous n'êtes pas assigné(e) à cet événement");
 
     const [checkedIn, totalTickets, myScans, myValidScans] = await Promise.all([
       this.prisma.ticket.count({ where: { eventId, status: TicketStatus.USED } }),
@@ -236,9 +237,9 @@ export class ControllerSpaceService {
   private async getAssignment(controllerId: string, eventId: string) {
     const assignment = await this.prisma.controllerEvent.findUnique({
       where: { controllerId_eventId: { controllerId, eventId } },
-      select: { id: true },
+      select: { id: true, acceptedAt: true },
     });
-    if (!assignment) throw new ForbiddenException("Vous n'êtes pas assigné(e) à cet événement");
+    if (!assignment?.acceptedAt) throw new ForbiddenException("Vous n'êtes pas assigné(e) à cet événement");
     return assignment;
   }
 

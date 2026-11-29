@@ -377,16 +377,19 @@ export class SubscriptionService {
   }
 
   /**
-   * Controllers that use a place: active ones and pending invitations. Switched-off ones (kept
-   * for their scan history) free their place; the one made for the organizer scanning in
-   * person is free.
+   * Controllers that use a place: their own active ones and pending invitations, and those of
+   * other organizers working on (or invited to) their events. Switched-off ones (kept for
+   * their scan history) free their place; the one made for the organizer scanning in person
+   * is free.
    */
   private async controllersCount(organizerId: string) {
     const owner = await this.prisma.user.findUnique({ where: { id: organizerId }, select: { email: true } });
     return this.prisma.controller.count({
       where: {
-        organizerId,
-        OR: [{ isActive: true }, { invitationToken: { not: null } }],
+        OR: [
+          { organizerId, OR: [{ isActive: true }, { invitationToken: { not: null } }] },
+          { organizerId: { not: organizerId }, controllerEvents: { some: { event: { organizerId } } } },
+        ],
         ...(owner ? { NOT: { email: owner.email } } : {}),
       },
     });

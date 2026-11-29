@@ -24,8 +24,12 @@ export default function NewControllerPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['controllers'] });
       const msg = (res.data as any)?.data?.message ?? '';
-      if (msg.includes('existing account')) {
+      if (msg.startsWith('Invitation to accept')) {
+        toast.success('Cette personne a déjà un compte : elle a reçu un lien pour accepter vos événements.');
+      } else if (msg.includes('existing account')) {
         toast.success('Accès activé ! Cette personne a déjà un compte ZAYA — elle peut se connecter directement.');
+      } else if (msg.startsWith('Controller added')) {
+        toast.success('Contrôleur ajouté à ces événements : il les voit déjà dans son espace.');
       } else {
         toast.success('Invitation envoyée ! Le contrôleur recevra un email pour activer son compte.');
       }
@@ -56,7 +60,7 @@ export default function NewControllerPage() {
           <div>
             <h1 className="text-xl font-bold text-gray-900">Inviter un contrôleur</h1>
             <p className="text-sm text-gray-500">
-              Un email d'invitation sera envoyé — le contrôleur créera son propre mot de passe
+              Un email d&apos;invitation sera envoyé. Si la personne a déjà un compte (contrôleur chez un autre organisateur ou compte ZAYA), elle n&apos;aura qu&apos;à accepter vos événements.
             </p>
           </div>
         </div>

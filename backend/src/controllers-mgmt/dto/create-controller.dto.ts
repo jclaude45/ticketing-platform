@@ -38,11 +38,13 @@ export class InviteControllerDto {
 }
 
 export class AcceptInvitationDto {
-  @ApiProperty({ example: 'SecurePass123!', minLength: 8 })
+  /** Needed only by someone who has no password yet (new account) */
+  @ApiPropertyOptional({ example: 'SecurePass123!', minLength: 8 })
+  @IsOptional()
   @IsString()
   @MinLength(8)
   @MaxLength(128)
-  password: string;
+  password?: string;
 }
 
 export class AssignEventDto {

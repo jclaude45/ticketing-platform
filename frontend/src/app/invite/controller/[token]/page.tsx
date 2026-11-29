@@ -7,7 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { Shield, Loader2, CheckCircle, Eye, EyeOff } from 'lucide-react';
+import { Shield, Loader2, CheckCircle, Eye, EyeOff, Calendar } from 'lucide-react';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
 
@@ -22,9 +22,13 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 interface InvitationInfo {
+  /** account: a new controller chooses a password; events: someone with an account accepts events */
+  kind?: 'account' | 'events';
   name: string;
   email: string;
   organizerName: string;
+  events?: { id: string; name: string; startDate: string; venue?: string | null; city?: string | null }[];
+  needsPassword?: boolean;
 }
 
 export default function AcceptControllerInvitationPage() {
@@ -50,17 +54,21 @@ export default function AcceptControllerInvitationPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  const onSubmit = async (data: FormData) => {
+  const [accepting, setAccepting] = useState(false);
+
+  const accept = async (password?: string) => {
     try {
-      await axios.post(`${BASE_URL}/controllers/invitations/${token}/accept`, {
-        password: data.password,
-      });
+      await axios.post(`${BASE_URL}/controllers/invitations/${token}/accept`, password ? { password } : {});
       setSuccess(true);
-      toast.success('Compte activé ! Vous pouvez maintenant vous connecter.');
+      toast.success(isEvents ? 'Invitation acceptée !' : 'Compte activé ! Vous pouvez maintenant vous connecter.');
     } catch (err: any) {
       toast.error(err?.response?.data?.message ?? 'Une erreur est survenue.');
     }
   };
+
+  const onSubmit = (data: FormData) => accept(data.password);
+
+  const isEvents = info?.kind === 'events';
 
   if (loading) {
     return (
@@ -87,9 +95,11 @@ export default function AcceptControllerInvitationPage() {
       <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
         <div className="max-w-md w-full text-center">
           <CheckCircle className="mx-auto h-12 w-12 text-green-500 mb-4" />
-          <h1 className="text-xl font-bold text-gray-900 mb-2">Compte activé !</h1>
+          <h1 className="text-xl font-bold text-gray-900 mb-2">{isEvents ? 'Invitation acceptée !' : 'Compte activé !'}</h1>
           <p className="text-sm text-gray-500 mb-6">
-            Votre compte contrôleur est maintenant actif. Connectez-vous à l&apos;espace contrôleur pour accéder à vos événements.
+            {isEvents
+              ? <>{info?.events?.length === 1 ? 'Cet événement apparaît' : 'Ces événements apparaissent'} maintenant dans votre espace contrôleur, sur le site et dans l&apos;application ZCONTRÔLE.</>
+              : <>Votre compte contrôleur est maintenant actif. Connectez-vous à l&apos;espace contrôleur pour accéder à vos événements.</>}
           </p>
           <a
             href="/auth/controller-login"
@@ -111,11 +121,55 @@ export default function AcceptControllerInvitationPage() {
           <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-100 mb-4">
             <Shield className="h-7 w-7 text-indigo-600" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-900">Bienvenue sur ZAYA !</h1>
+          <h1 className="text-2xl font-bold text-gray-900">{isEvents ? `Bonjour ${info?.name?.split(' ')[0] ?? ''}` : 'Bienvenue sur ZAYA !'}</h1>
           <p className="mt-2 text-sm text-gray-500">
-            <strong>{info?.organizerName}</strong> vous a invité(e) comme contrôleur de billets.
+            <strong>{info?.organizerName}</strong> vous {isEvents ? 'invite à contrôler les entrées de' : 'a invité(e) comme contrôleur de billets.'}
+            {isEvents && (info?.events?.length === 1 ? ' cet événement :' : ' ces événements :')}
           </p>
         </div>
+
+        {isEvents && (
+          <ul className="mb-4 space-y-2">
+            {info?.events?.map((ev) => (
+              <li key={ev.id} className="flex items-start gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3">
+                <Calendar className="mt-0.5 h-4 w-4 flex-shrink-0 text-indigo-500" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900 truncate">{ev.name}</p>
+                  <p className="text-xs text-gray-500">
+                    {new Date(ev.startDate).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                    {[ev.venue, ev.city].filter(Boolean).length > 0 && ` · ${[ev.venue, ev.city].filter(Boolean).join(', ')}`}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Someone who already has an account: one click */}
+        {isEvents && !info?.needsPassword ? (
+          <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+            <div className="mb-5 rounded-lg bg-indigo-50 px-4 py-3">
+              <p className="text-sm font-medium text-indigo-900">{info?.name}</p>
+              <p className="text-xs text-indigo-600">{info?.email}</p>
+            </div>
+            <button
+              type="button"
+              disabled={accepting}
+              onClick={async () => {
+                setAccepting(true);
+                await accept();
+                setAccepting(false);
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-colors"
+            >
+              {accepting && <Loader2 className="h-4 w-4 animate-spin" />}
+              Accepter l&apos;invitation
+            </button>
+            <p className="mt-3 text-center text-xs text-gray-400">
+              Vous vous connecterez avec votre e-mail et votre mot de passe habituels.
+            </p>
+          </div>
+        ) : (<>
 
         {/* Card */}
         <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -179,7 +233,7 @@ export default function AcceptControllerInvitationPage() {
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-colors"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Activer mon compte
+              {isEvents ? 'Accepter et activer mon compte' : 'Activer mon compte'}
             </button>
           </form>
         </div>
@@ -187,6 +241,7 @@ export default function AcceptControllerInvitationPage() {
         <p className="mt-4 text-center text-xs text-gray-400">
           Vous utiliserez cet email et ce mot de passe pour vous connecter à l&apos;espace contrôleur ZAYA.
         </p>
+        </>)}
       </div>
     </div>
   );

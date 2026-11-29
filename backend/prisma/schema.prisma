@@ -382,16 +382,23 @@ model Controller {
   scanValidations  ScanValidation[]
 }
 
+/// A controller on an event. Someone who already has an account and is invited by an organizer
+/// they do not work for yet accepts first (link by e-mail): until then acceptedAt is null and the
+/// event is not theirs to scan.
 model ControllerEvent {
-  id           String   @id @default(uuid())
-  controllerId String
-  eventId      String
-  assignedAt   DateTime @default(now())
+  id              String    @id @default(uuid())
+  controllerId    String
+  eventId         String
+  assignedAt      DateTime  @default(now())
+  acceptedAt      DateTime?
+  /// Link of a pending invitation, shared by the events invited together; cleared once accepted
+  invitationToken String?
 
   controller Controller @relation(fields: [controllerId], references: [id], onDelete: Cascade)
   event      Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@unique([controllerId, eventId])
+  @@index([invitationToken])
 }
 
 model ScanValidation {

@@ -14,7 +14,9 @@ interface ControllerDetail {
   email: string;
   isActive: boolean;
   invitationPending?: boolean;
-  controllerEvents: { eventId: string; event: { id: string; name: string; status: string; startDate: string } }[];
+  /** Added by another organizer: only the events are this organizer's to change */
+  guest?: boolean;
+  controllerEvents: { eventId: string; pending?: boolean; event: { id: string; name: string; status: string; startDate: string } }[];
   _count?: { scanValidations: number };
 }
 
@@ -73,15 +75,17 @@ export default function EditControllerPage() {
     mutationFn: async () => {
       if (!controller) return;
       const before = controller.controllerEvents.map((ce) => ce.eventId);
-      await apiClient.patch(`/controllers/${id}`, { name: name.trim(), isActive });
-      await Promise.all([
+      if (!controller.guest) await apiClient.patch(`/controllers/${id}`, { name: name.trim(), isActive });
+      const results = await Promise.all([
         ...eventIds.filter((e) => !before.includes(e)).map((eventId) => apiClient.post(`/controllers/${id}/events`, { eventId })),
         ...before.filter((e) => !eventIds.includes(e)).map((eventId) => apiClient.delete(`/controllers/${id}/events/${eventId}`)),
       ]);
+      // Someone not working for this organizer yet received a link to accept the new events
+      return results.some((r: any) => (r.data?.data ?? r.data)?.pending);
     },
-    onSuccess: () => {
+    onSuccess: (invited) => {
       queryClient.invalidateQueries({ queryKey: ['controllers'] });
-      toast.success('Contrôleur mis à jour');
+      toast.success(invited ? 'Enregistré : le contrôleur a reçu un lien pour accepter les nouveaux événements.' : 'Contrôleur mis à jour');
       router.push('/dashboard/controllers');
     },
     onError: (err: any) => toast.error(err?.response?.data?.message ?? 'Erreur lors de la mise à jour'),
@@ -136,6 +140,7 @@ export default function EditControllerPage() {
               <label className="block text-sm font-medium text-gray-700 mb-1">Nom complet</label>
               <input
                 value={name}
+                disabled={controller.guest}
                 onChange={(e) => setName(e.target.value)}
                 maxLength={100}
                 className={cn(
@@ -169,12 +174,14 @@ export default function EditControllerPage() {
                     ? 'Le contrôleur peut se connecter et scanner.'
                     : 'Le contrôleur ne peut plus se connecter.'}
                   {controller.invitationPending && ' Invitation pas encore acceptée.'}
+                  {controller.guest && ' Ajouté par un autre organisateur : lui seul gère cet accès.'}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={isActive}
+                disabled={controller.guest}
                 onClick={() => setIsActive((v) => !v)}
                 className={cn(
                   'relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors',
@@ -213,6 +220,7 @@ export default function EditControllerPage() {
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {events.map((ev) => {
                   const checked = eventIds.includes(ev.id);
+                  const waiting = controller.controllerEvents.some((ce) => ce.eventId === ev.id && ce.pending);
                   return (
                     <button
                       key={ev.id}
@@ -242,6 +250,7 @@ export default function EditControllerPage() {
                             {new Date(ev.startDate).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}
                           </p>
                         )}
+                        {waiting && checked && <p className="text-xs text-amber-600">Invitation pas encore acceptée</p>}
                       </div>
                     </button>
                   );

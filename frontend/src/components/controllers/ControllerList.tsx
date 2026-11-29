@@ -83,6 +83,8 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
           const fullName = ctrl.name?.trim() || `Contrôleur ${idx + 1}`;
           const initials = fullName.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
           const isMenuOpen = openMenuId === ctrl.id;
+          // Invited to events and not accepted yet (an account of another organizer's team)
+          const waiting = !!ctrl.eventsCount && ctrl.pendingEventsCount === ctrl.eventsCount;
 
           return (
             <motion.div
@@ -100,11 +102,15 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
               {/* Status indicator */}
               <span className={cn(
                 'absolute right-4 top-4 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold',
-                ctrl.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
+                waiting || ctrl.invitationPending
+                  ? 'bg-amber-50 text-amber-700'
+                  : ctrl.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
               )}>
-                {ctrl.isActive
-                  ? <><CheckCircle2 className="h-3 w-3" /> Actif</>
-                  : <><XCircle className="h-3 w-3" /> Inactif</>
+                {waiting || ctrl.invitationPending
+                  ? <><Clock className="h-3 w-3" /> En attente</>
+                  : ctrl.isActive
+                    ? <><CheckCircle2 className="h-3 w-3" /> Actif</>
+                    : <><XCircle className="h-3 w-3" /> Inactif</>
                 }
               </span>
 
@@ -116,6 +122,7 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-gray-900 truncate">{fullName}</p>
                   <p className="text-xs text-gray-400 truncate">{ctrl.email || '—'}</p>
+                  {ctrl.guest && <p className="text-xs text-indigo-500 truncate">Compte d&apos;un autre organisateur</p>}
                 </div>
               </div>
 
@@ -126,6 +133,11 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                   <p className="text-base font-bold text-gray-800 mt-0.5">
                     {ctrl.eventsCount ?? 0}
                   </p>
+                  {!!ctrl.pendingEventsCount && (
+                    <p className="text-xs text-amber-600 mt-0.5">
+                      {ctrl.pendingEventsCount} à accepter
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-lg bg-gray-50 px-3 py-2">
                   <p className="text-xs text-gray-500 flex items-center gap-1">
@@ -177,7 +189,7 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                   <Edit className="h-3.5 w-3.5" /> Modifier
                 </button>
 
-                <button
+                {!ctrl.guest && <button
                   onClick={() => toggleActive.mutate({ id: ctrl.id, isActive: !ctrl.isActive })}
                   className={cn(
                     'flex-1 rounded-lg border py-1.5 text-xs font-medium transition-colors flex items-center justify-center gap-1',
@@ -190,7 +202,7 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                     ? <><ShieldOff className="h-3.5 w-3.5" /> Désactiver</>
                     : <><Shield className="h-3.5 w-3.5" /> Activer</>
                   }
-                </button>
+                </button>}
 
                 {/* Delete dropdown */}
                 <div className="relative">
@@ -220,7 +232,7 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                             className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors"
                           >
                             <Trash2 className="h-4 w-4" />
-                            Supprimer
+                            {ctrl.guest ? 'Retirer' : 'Supprimer'}
                           </button>
                         </motion.div>
                       </>
@@ -239,8 +251,8 @@ export function ControllerList({ controllers, isLoading = false }: Props) {
                     className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 rounded-xl bg-white/95 backdrop-blur-sm p-6 text-center"
                   >
                     <Trash2 className="h-8 w-8 text-red-500" />
-                    <p className="text-sm font-semibold text-gray-900">Supprimer {fullName} ?</p>
-                    <p className="text-xs text-gray-500">Cette action est irréversible</p>
+                    <p className="text-sm font-semibold text-gray-900">{ctrl.guest ? `Retirer ${fullName} de vos événements ?` : `Supprimer ${fullName} ?`}</p>
+                    <p className="text-xs text-gray-500">{ctrl.guest ? 'Son compte reste chez l’organisateur qui l’a ajouté.' : 'Cette action est irréversible'}</p>
                     <div className="flex gap-2 w-full">
                       <button
                         onClick={() => setConfirmDeleteId(null)}

@@ -183,7 +183,12 @@ export class PrivacyService {
         },
       }),
       this.prisma.userSession.deleteMany({ where: { userId } }),
-      this.prisma.controller.updateMany({ where: { organizerId: userId }, data: { isActive: false } }),
+      // Their controllers stop, except those also working for other organizers
+      this.prisma.controller.updateMany({
+        where: { organizerId: userId, controllerEvents: { none: { event: { organizerId: { not: userId } } } } },
+        data: { isActive: false },
+      }),
+      this.prisma.controllerEvent.deleteMany({ where: { event: { organizerId: userId } } }),
       this.prisma.accountMember.deleteMany({ where: { OR: [{ ownerId: userId }, { userId }] } }),
       this.prisma.organizerSubscription.deleteMany({ where: { organizerId: userId } }),
       this.prisma.eventDraft.deleteMany({ where: { ownerId: userId } }),

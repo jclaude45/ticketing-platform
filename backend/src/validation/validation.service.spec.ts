@@ -11,7 +11,7 @@ describe('ValidationService QR checks', () => {
   function setup(found: any = real, keyPair: any = null) {
     const anything = () => new Proxy({}, { get: () => jest.fn().mockResolvedValue(undefined) });
     const prisma: any = {
-      controllerEvent: { findUnique: jest.fn().mockResolvedValue({ event: { id: 'e1' } }) },
+      controllerEvent: { findUnique: jest.fn().mockResolvedValue({ acceptedAt: new Date(), event: { id: 'e1' } }) },
       ticket: { findFirst: jest.fn().mockResolvedValue(found), findUnique: jest.fn().mockResolvedValue(null), update: jest.fn() },
       keyPair: { findFirst: jest.fn().mockResolvedValue(keyPair) },
       scanValidation: { create: jest.fn().mockResolvedValue({ id: 'scan-1' }) },
@@ -44,6 +44,13 @@ describe('ValidationService QR checks', () => {
     expect(JSON.parse(QrcodeService.ticketQrContent(real.id, real.serialNumber)).t).toHaveLength(16);
     // Past the signature check: stopped by the ticket's own status
     expect(res.message).toBe('Ticket has been cancelled');
+  });
+
+  it('refuses a controller whose invitation to the event is not accepted yet', async () => {
+    const { prisma, scan } = setup();
+    prisma.controllerEvent.findUnique.mockResolvedValue({ acceptedAt: null, event: { id: 'e1' } });
+    await expect(scan(QrcodeService.ticketQrContent(real.id, real.serialNumber))).rejects.toThrow('not authorized');
+    expect(prisma.ticket.findFirst).not.toHaveBeenCalled();
   });
 
   it('still accepts a QR issued before the tag existed', async () => {
@@ -81,7 +88,7 @@ describe('ValidationService passes and offline times', () => {
     };
     const anything = () => new Proxy({}, { get: () => jest.fn().mockResolvedValue(undefined) });
     const prisma: any = {
-      controllerEvent: { findUnique: jest.fn().mockResolvedValue({ event: { id: 'e1' } }) },
+      controllerEvent: { findUnique: jest.fn().mockResolvedValue({ acceptedAt: new Date(), event: { id: 'e1' } }) },
       ticket: { findFirst: jest.fn().mockResolvedValue(ticket), findUnique: jest.fn().mockResolvedValue(null), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       keyPair: { findFirst: jest.fn() },
       scanValidation: { create: jest.fn().mockResolvedValue({ id: 'scan-2' }), findFirst: jest.fn().mockResolvedValue(enteredToday), update: jest.fn() },

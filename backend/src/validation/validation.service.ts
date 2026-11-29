@@ -79,7 +79,7 @@ export class ValidationService {
         where: { controllerId_eventId: { controllerId, eventId } },
         include: { event: { select: { id: true, name: true, status: true } } },
       });
-      if (!controllerEvent) {
+      if (!controllerEvent?.acceptedAt) {
         throw new ForbiddenException('You are not authorized to scan tickets for this event');
       }
     } else {

@@ -146,7 +146,11 @@ export class AnalyticsService {
       this.prisma.ticket.count({ where: { event: { ...where }, status: 'USED' } }),
       this.prisma.ticket.count({ where: { event: { ...where }, status: 'CANCELLED' } }),
       this.prisma.ticket.count({ where: { event: { ...where }, status: 'FRAUDULENT' } }),
-      this.prisma.controller.count({ where: organizerRole === Role.ADMIN || organizerRole === Role.SUPER_ADMIN ? {} : { organizerId } }),
+      this.prisma.controller.count({
+        where: organizerRole === Role.ADMIN || organizerRole === Role.SUPER_ADMIN
+          ? {}
+          : { OR: [{ organizerId }, { controllerEvents: { some: { event: { organizerId } } } }] },
+      }),
       this.prisma.scanValidation.count({ where: { ticket: { event: { ...where } } } }),
       this.prisma.scanValidation.findMany({
         where: { ticket: { event: { ...where } } },
@@ -467,7 +471,7 @@ export class AnalyticsService {
 
     const controllers = await this.prisma.controller.findMany({
       where: {
-        controllerEvents: { some: { eventId } },
+        controllerEvents: { some: { eventId, acceptedAt: { not: null } } },
       },
       include: {
         _count: {

@@ -146,6 +146,11 @@ export interface Controller {
   lastLoginAt?: string | null;
   createdAt: string;
   eventsCount?: number;
+  /** Events invited to and not accepted yet */
+  pendingEventsCount?: number;
+  /** Added by another organizer: only the events can be changed here */
+  guest?: boolean;
+  invitationPending?: boolean;
   totalScans?: number;
   validScans?: number;
   lastScanAt?: string | null;
