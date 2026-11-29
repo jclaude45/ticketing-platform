@@ -22,22 +22,45 @@ class ZayaApp extends ConsumerStatefulWidget {
   ConsumerState<ZayaApp> createState() => _ZayaAppState();
 }
 
-class _ZayaAppState extends ConsumerState<ZayaApp> {
+class _ZayaAppState extends ConsumerState<ZayaApp> with WidgetsBindingObserver {
   var _splashDone = false;
 
   @override
   void initState() {
     super.initState();
+    // Follows the phone's light / dark mode
+    ZColors.isDark = _phoneIsDark;
+    WidgetsBinding.instance.addObserver(this);
     Future.delayed(_splashAtLeast, () {
       if (mounted) setState(() => _splashDone = true);
     });
   }
 
   @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  static bool get _phoneIsDark =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+
+  /// The colours are read when each widget builds: a change of mode rebuilds every widget,
+  /// const ones and the pages under the one shown included, keeping their state
+  @override
+  void didChangePlatformBrightness() {
+    if (_phoneIsDark == ZColors.isDark) return;
+    ZColors.isDark = _phoneIsDark;
+    void rebuild(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(rebuild);
+    }
+    (context as Element).visitChildren(rebuild);
+    setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // Follows the phone's light / dark mode
-    ZColors.isDark =
-        MediaQuery.platformBrightnessOf(context) == Brightness.dark;
     final session = ref.watch(sessionProvider);
     final welcomed = ref.watch(welcomedProvider);
     final Widget home;
