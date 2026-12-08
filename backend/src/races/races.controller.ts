@@ -17,7 +17,7 @@ import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { MAX_RUNNER_FILE } from './private-files';
 import { BibPickupService } from './bib-pickup.service';
-import { RaceResultsService, ResultsSettingsDto } from './race-results.service';
+import { PublicResultsService, RaceResultsService, ResultsSettingsDto } from './race-results.service';
 import { MAX_RESULTS_BYTES } from './race-results';
 import { ControllerAccess } from '../common/decorators/controller-access.decorator';
 import { CustomerGuard } from '../customer/customer.guard';
@@ -120,6 +120,29 @@ export class PublicRacesController {
   @ApiOperation({ summary: 'The organizer\'s other upcoming races, and similar ones (same city or distance)' })
   related(@Param('eventId') eventId: string) {
     return this.races.related(eventId);
+  }
+}
+
+/** Public: the published results of a « Course », and the finishers' certificates. */
+@ApiTags('Public Ticketing')
+@Controller('public/events/:eventId/results')
+export class PublicResultsController {
+  constructor(private readonly results: PublicResultsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'A race\'s published results by rank (100 a page), searched by name or bib' })
+  list(@Param('eventId') eventId: string, @Query('raceId') raceId?: string, @Query('q') q?: string, @Query('page') page?: string) {
+    return this.results.list(eventId, raceId || undefined, q?.slice(0, 80), Number(page) || 1);
+  }
+
+  @Get(':resultId/certificate.pdf')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Finisher certificate (PDF) of an arrived runner' })
+  async certificate(@Param('eventId') eventId: string, @Param('resultId') resultId: string, @Res() res: Response) {
+    const { pdf, fileName } = await this.results.certificate(eventId, resultId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+    res.send(pdf);
   }
 }
 

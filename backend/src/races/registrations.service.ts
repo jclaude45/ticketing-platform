@@ -16,6 +16,7 @@ import { countTaken, FormField } from '../invitations/guest-form';
 import { activeTier } from './race-rules';
 import { confirmRunners, takeRacePlaces } from './race-orders';
 import { hashToken, takeWaitlistPlace } from './race-waitlist';
+import { formatTime } from './race-results';
 import { bibQrContent } from './race-qr';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
@@ -193,6 +194,7 @@ export class RegistrationsService {
         payment: { select: { reference: true, status: true } },
         transfers: { where: { status: 'PENDING' }, select: { toEmail: true, toPhone: true, expiresAt: true, paymentId: true } },
         deferral: { select: { status: true, reason: true } },
+        result: { select: { id: true, status: true, officialMs: true, netMs: true, overallRank: true, sexRank: true, category: true, categoryRank: true } },
       },
       orderBy: [{ race: { startAt: 'desc' } }, { lastName: 'asc' }],
     });
@@ -243,6 +245,13 @@ export class RegistrationsService {
         // The pickup QR, once the place is the runner's
         qr: r.status === ParticipantStatus.CONFIRMED ? bibQrContent(r.id) : null,
         registeredByMe: r.customerId === customer.id,
+        // Once the organizer published the results: time, ranks, and the finisher's certificate
+        result: r.result && s?.resultsPublishedAt
+          ? {
+              id: r.result.id, status: r.result.status, sex: r.sex, officialTime: formatTime(r.result.officialMs), netTime: formatTime(r.result.netMs),
+              overallRank: r.result.overallRank, sexRank: r.result.sexRank, category: r.result.category, categoryRank: r.result.categoryRank,
+            }
+          : null,
       };
     });
   }

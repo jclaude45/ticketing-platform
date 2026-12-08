@@ -70,6 +70,16 @@ export function RaceSection({ eventId, eventName, timeZone, ended }: { eventId: 
       )}
       <div className="mt-5"><ShareButtons title={eventName} path={`/billetterie/${eventId}`} /></div>
 
+      {data.resultsPublished && (
+        <Link href={`/courses/${eventId}/resultats`} className="mt-6 flex items-center justify-between rounded-[14px] bg-[#FFDD00] px-5 py-4 text-black hover:opacity-90">
+          <span>
+            <span className="block text-lg font-bold">Résultats</span>
+            <span className="text-[15px]">Classements, temps et certificats de finisher</span>
+          </span>
+          <span aria-hidden className="text-2xl">→</span>
+        </Link>
+      )}
+
       <section className="mt-8 lg:mt-11">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <h2 className="t-heading">Épreuves</h2>

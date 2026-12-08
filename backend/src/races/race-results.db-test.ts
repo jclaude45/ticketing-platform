@@ -3,10 +3,11 @@
  * one by one without stopping the others. Local database only:  npm run test:db
  */
 import { EventType, ParticipantStatus, PrismaClient } from '@prisma/client';
-import { RaceResultsService } from './race-results.service';
+import { PublicResultsService, RaceResultsService } from './race-results.service';
 
 const prisma = new PrismaClient();
 const results = new RaceResultsService(prisma as any);
+const publicResults = new PublicResultsService(prisma as any);
 let eventId: string;
 let organizerId: string;
 let raceId: string;
@@ -78,5 +79,27 @@ describe('results import (database)', () => {
     const winner = await prisma.raceResult.findFirstOrThrow({ where: { eventId, overallRank: 1 }, include: { participant: true } });
     expect(winner.participant.bibNumber).toBe(2);
     expect(await prisma.raceResult.count({ where: { eventId } })).toBe(480);
+  });
+
+  it('shows nothing publicly before publication, then the results and a certificate for the arrived only', async () => {
+    await expect(publicResults.list(eventId)).rejects.toThrow(/pas publiés/);
+    await results.settings(eventId, organizerId, 'ORGANIZER' as any, { published: true });
+
+    const page = await publicResults.list(eventId);
+    expect(page.raceId).toBe(raceId);
+    expect(page.meta).toMatchObject({ total: 480, totalPages: 5 });
+    expect(page.results[0]).toMatchObject({ bib: 2, overallRank: 1 });
+    expect((await publicResults.list(eventId, undefined, '17')).results.map((r) => r.bib)).toEqual([17]);
+    expect((await publicResults.list(eventId, undefined, 'R480 résultat')).results.map((r) => r.bib)).toEqual([480]);
+
+    const winner = page.results[0];
+    const { pdf, fileName } = await publicResults.certificate(eventId, winner.id);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(fileName).toMatch(/^certificat-resultat-r2-10-km\.pdf$/);
+    // Abandoned (bib 10) and disqualified (bib 1): no certificate
+    for (const bib of [10, 1]) {
+      const r = await prisma.raceResult.findFirstOrThrow({ where: { eventId, participant: { bibNumber: bib } } });
+      await expect(publicResults.certificate(eventId, r.id)).rejects.toThrow(/arrivés/);
+    }
   });
 });

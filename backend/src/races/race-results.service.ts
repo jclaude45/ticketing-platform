@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { finisherCertificate } from './finisher-pdf';
 import { EventType, ParticipantStatus, Prisma, ResultStatus, Role } from '@prisma/client';
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
@@ -137,6 +138,93 @@ export class RaceResultsService {
     const { count } = await this.prisma.raceResult.deleteMany({ where: { eventId, ...(raceId && { raceId }) } });
     await this.rank(eventId);
     return { deleted: count };
+  }
+}
+
+const PUBLIC_PAGE = 100;
+
+/** Public: the published results of a race event, and its finishers' certificates */
+@Injectable()
+export class PublicResultsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async published(eventId: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, name: true, type: true, status: true, startDate: true, city: true, timeZone: true, raceSettings: { select: { resultsPublishedAt: true, rankByNetTime: true } } },
+    });
+    if (!event || event.type !== EventType.RACE || !['PUBLISHED', 'COMPLETED'].includes(event.status) || !event.raceSettings?.resultsPublishedAt) {
+      throw new NotFoundException('Les résultats de cette course ne sont pas publiés');
+    }
+    return event;
+  }
+
+  /** One race's results by rank (the first race with results by default), searched by name or bib */
+  async list(eventId: string, raceId?: string, q?: string, page = 1) {
+    const event = await this.published(eventId);
+    const [races, counts] = await Promise.all([
+      this.prisma.race.findMany({ where: { eventId }, orderBy: [{ position: 'asc' }, { startAt: 'asc' }], select: { id: true, name: true, distanceKm: true } }),
+      this.prisma.raceResult.groupBy({ by: ['raceId', 'status'], where: { eventId }, _count: { _all: true } }),
+    ]);
+    const n = (id: string, st?: ResultStatus) => counts.filter((c) => c.raceId === id && (!st || c.status === st)).reduce((a, c) => a + c._count._all, 0);
+    const withResults = races.filter((r) => n(r.id) > 0);
+    const race = withResults.find((r) => r.id === raceId) ?? withResults[0];
+    const where: Prisma.RaceResultWhereInput = { eventId, raceId: race?.id ?? '-', ...searchWhere(q) };
+    const p = Math.max(1, Math.floor(Number(page)) || 1);
+    const [total, rows] = await Promise.all([
+      this.prisma.raceResult.count({ where }),
+      this.prisma.raceResult.findMany({
+        where,
+        include: { participant: { select: { firstName: true, lastName: true, sex: true, bibNumber: true, club: true } }, race: { select: { name: true } } },
+        orderBy: [{ overallRank: { sort: 'asc', nulls: 'last' } }, { status: 'asc' }, { participant: { lastName: 'asc' } }],
+        skip: (p - 1) * PUBLIC_PAGE,
+        take: PUBLIC_PAGE,
+      }),
+    ]);
+    return {
+      event: { id: event.id, name: event.name, startDate: event.startDate, city: event.city, timeZone: event.timeZone },
+      rankByNetTime: event.raceSettings!.rankByNetTime,
+      races: withResults.map((r) => ({ id: r.id, name: r.name, distanceKm: Number(r.distanceKm), finished: n(r.id, 'FINISHED'), total: n(r.id) })),
+      raceId: race?.id ?? null,
+      results: rows.map(view),
+      meta: { total, page: p, totalPages: Math.max(1, Math.ceil(total / PUBLIC_PAGE)) },
+    };
+  }
+
+  /** The finisher's certificate: name, race, times and ranks (of an arrived runner only) */
+  async certificate(eventId: string, resultId: string) {
+    const event = await this.published(eventId);
+    const r = await this.prisma.raceResult.findFirst({
+      where: { id: resultId, eventId, status: 'FINISHED' },
+      include: { participant: { select: { firstName: true, lastName: true, sex: true, bibNumber: true } }, race: { select: { name: true, distanceKm: true, startAt: true } } },
+    });
+    if (!r) throw new NotFoundException('Certificat introuvable : seuls les coureurs arrivés en ont un');
+    const finished = { raceId: r.raceId, status: 'FINISHED' as const };
+    const [all, sameSex, sameCategory] = await Promise.all([
+      this.prisma.raceResult.count({ where: finished }),
+      this.prisma.raceResult.count({ where: { ...finished, participant: { sex: r.participant.sex } } }),
+      this.prisma.raceResult.count({ where: { ...finished, category: r.category, participant: { sex: r.participant.sex } } }),
+    ]);
+    const pdf = await finisherCertificate({
+      eventName: event.name,
+      date: r.race.startAt,
+      timeZone: event.timeZone,
+      city: event.city,
+      runner: `${r.participant.firstName} ${r.participant.lastName}`,
+      sex: r.participant.sex,
+      bib: r.participant.bibNumber,
+      race: r.race.name,
+      distanceKm: Number(r.race.distanceKm),
+      officialTime: formatTime(r.officialMs),
+      netTime: formatTime(r.netMs),
+      rankByNetTime: event.raceSettings!.rankByNetTime,
+      overall: [r.overallRank!, all],
+      sexRank: [r.sexRank!, sameSex],
+      category: r.category ? { label: r.category, rank: r.categoryRank!, of: sameCategory } : null,
+    });
+    const file = `certificat-${r.participant.lastName}-${r.participant.firstName}-${r.race.name}`
+      .normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+    return { pdf, fileName: `${file}.pdf` };
   }
 }
 

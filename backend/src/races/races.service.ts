@@ -373,6 +373,7 @@ export class RacesService {
       gallery: s.gallery,
       videoUrl: s.videoUrl,
       pickup: s.pickupPlace || s.pickupHours ? { place: s.pickupPlace, hours: s.pickupHours, mapUrl: s.pickupMapUrl } : null,
+      resultsPublished: !!settings?.resultsPublishedAt,
     };
   }
 
