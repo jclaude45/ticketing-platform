@@ -304,7 +304,7 @@ export class EventsService implements OnApplicationBootstrap {
     const event = await this.prisma.event.findUnique({
       where: { id },
       // Only tariffs count: the invitation seats are not sold
-      include: { _count: { select: { ticketTemplates: { where: { capacityPool: false } } } } },
+      include: { _count: { select: { ticketTemplates: { where: { capacityPool: false } }, races: true } } },
     });
     if (!event) throw new NotFoundException('Event not found');
 
@@ -316,8 +316,11 @@ export class EventsService implements OnApplicationBootstrap {
       throw new BadRequestException('Only draft events can be published');
     }
 
-    if (event._count.ticketTemplates === 0) {
-      throw new BadRequestException('Cannot publish event without ticket templates');
+    // A « Course » sells registrations to its races, not tickets
+    if (event.type === EventType.RACE) {
+      if (event._count.races === 0) throw new BadRequestException('Ajoutez au moins une épreuve avant de publier la course');
+    } else if (event._count.ticketTemplates === 0) {
+      throw new BadRequestException('Ajoutez au moins un tarif avant de publier');
     }
 
     const updated = await this.prisma.event.update({

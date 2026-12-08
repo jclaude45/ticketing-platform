@@ -20,8 +20,9 @@ const race = (over: any = {}) => ({
 function setup(opts: { event?: any; races?: any[]; settings?: any } = {}) {
   const races = opts.races ?? [race()];
   const prisma: any = {
-    event: { findUnique: jest.fn().mockResolvedValue(opts.event === undefined ? event : opts.event) },
+    event: { findUnique: jest.fn().mockResolvedValue(opts.event === undefined ? event : opts.event), update: jest.fn() },
     race: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { capacity: 650 } }),
       findMany: jest.fn().mockResolvedValue(races),
       findFirst: jest.fn().mockResolvedValue(races[0] ?? null),
       findUnique: jest.fn().mockResolvedValue(races[0] ?? null),
@@ -56,6 +57,8 @@ describe('RacesService (organizer)', () => {
     const { service, prisma } = setup();
     const res = await service.createRace('ev', 'org', Role.ORGANIZER, newRace as any);
     const data = prisma.race.create.mock.calls[0][0].data;
+    // The event holds as many runners as its races
+    expect(prisma.event.update).toHaveBeenCalledWith({ where: { id: 'ev' }, data: { totalCapacity: 650 } });
     expect(data).toMatchObject({ capacity: 300, availableCount: 300, bibStart: 1000, bibEnd: 1299 });
     expect(res.priceTiers[0]).toMatchObject({ label: 'Normal', amount: 0 });
   });

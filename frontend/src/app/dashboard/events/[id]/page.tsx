@@ -17,6 +17,7 @@ import { formatDate, formatNumber, formatMoney, salesDescription, type EventSale
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { analyticsApi, resolveMediaUrl } from '@/lib/api';
+import { racesApi } from '@/lib/races';
 
 /** "…" menu of the rare, destructive actions */
 function MoreMenu({ items }: { items: { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean }[] }) {
@@ -77,12 +78,20 @@ export default function EventDetailPage() {
     select: (a: any) => a?.sales as EventSales | undefined,
   });
 
+  // A « Course » is published once it has races (registrations), not ticket tariffs
+  const race = event?.type === 'RACE';
+  const { data: raceSetup } = useQuery({
+    queryKey: ['race-setup', id],
+    queryFn: () => racesApi.setup(id),
+    enabled: !!id && race && event?.status === 'DRAFT',
+  });
+
   if (isLoading) return <PageLoader text="Chargement de l'événement..." />;
   if (!event) return <div className="py-12 text-center text-gray-500">Événement introuvable</div>;
 
   const ticketsIssued = event._count?.tickets ?? 0;
   const occupancy = event.totalCapacity > 0 ? Math.round((ticketsIssued / event.totalCapacity) * 100) : 0;
-  const hasTemplates = (event.ticketTemplates?.length ?? 0) > 0;
+  const hasTemplates = race ? (raceSetup?.races.length ?? 0) > 0 : (event.ticketTemplates?.length ?? 0) > 0;
   const isOwner = !isManager && !isContributor;
 
   const hero = (actions?: React.ReactNode) => (
@@ -148,7 +157,7 @@ export default function EventDetailPage() {
           type="button"
           onClick={() => publishEvent.mutate(id)}
           disabled={publishEvent.isPending || !hasTemplates}
-          title={!hasTemplates ? 'Ajoutez au moins un tarif avant de publier' : undefined}
+          title={!hasTemplates ? (race ? 'Ajoutez au moins une épreuve avant de publier' : 'Ajoutez au moins un tarif avant de publier') : undefined}
           className={cn(pill, 'bg-[#FFDD00] text-black disabled:cursor-not-allowed disabled:opacity-50')}
         >
           <Globe className="h-4 w-4" />Publier
@@ -187,7 +196,13 @@ export default function EventDetailPage() {
       {event.status === 'DRAFT' && (
         <div className="flex items-start gap-3 border-l-4 border-[#FFDD00] bg-[#FFDD00]/15 px-4 py-3 text-sm text-black dark:text-white">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-          {!hasTemplates ? (
+          {!hasTemplates && race ? (
+            <p>
+              <span className="font-semibold">Au moins une épreuve est requise pour publier la course.</span>{' '}
+              <Link href={`/dashboard/events/${id}/course/epreuves`} className="underline underline-offset-2">Ajoutez les épreuves</Link>{' '}
+              (distance, départ, places et prix).
+            </p>
+          ) : !hasTemplates ? (
             <p>
               <span className="font-semibold">Au moins un tarif est requis pour publier.</span>{' '}
               <Link href={`/dashboard/events/${id}/edit`} className="underline underline-offset-2">Ajoutez des tarifs</Link>{' '}
