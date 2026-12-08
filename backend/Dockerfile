@@ -76,10 +76,18 @@ FROM node:24-alpine AS production
 WORKDIR /app
 
 # The npm bundled with the base image ships a vulnerable tar (CVE-2026-59873);
-# npm stays in the image because the deploy runs `npx prisma migrate deploy` in it
+# npm stays in the image because the deploy runs `npx prisma migrate deploy` in it.
+# npm 10.9.9 still bundles cross-spawn 7.0.6 (CVE-2026-137199, fixed in 7.1.0, after the last
+# npm release): its copies are replaced by 7.1.2, same dependencies and API
 RUN apk add --no-cache curl dumb-init openssl && \
     npm install -g npm@10.9.9 && \
-    npm cache clean --force
+    cd /tmp && npm pack cross-spawn@7.1.2 --silent && \
+    for d in $(find /usr/local/lib/node_modules/npm -type d -path '*/node_modules/cross-spawn'); do \
+      rm -rf "$d" && mkdir "$d" && tar -xzf /tmp/cross-spawn-7.1.2.tgz -C "$d" --strip-components=1; \
+    done && \
+    rm /tmp/cross-spawn-7.1.2.tgz && \
+    npm cache clean --force && \
+    cd /app
 
 COPY package*.json ./
 COPY prisma ./prisma/
