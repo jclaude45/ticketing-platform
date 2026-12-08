@@ -51,6 +51,7 @@ export function RaceNav({ eventId }: { eventId: string }) {
     { label: 'Réglages', path: '/reglages' },
     { label: 'Coureurs', path: '/coureurs' },
   ];
+  // Messages to the runners (J-7, J-1, free messages): the event's Communication page
   const sub = pathname.slice(base.length);
   return (
     <nav className="mb-6 flex gap-5 overflow-x-auto border-b border-gray-200 [&::-webkit-scrollbar]:hidden dark:border-gray-800" aria-label="Course">
@@ -70,6 +71,12 @@ export function RaceNav({ eventId }: { eventId: string }) {
           </Link>
         );
       })}
+      <Link
+        href={`/dashboard/events/${eventId}/communication`}
+        className="-mb-px flex-shrink-0 border-b-2 border-transparent pb-3 text-sm font-medium text-gray-500 transition-colors hover:text-black dark:hover:text-white"
+      >
+        Messages
+      </Link>
     </nav>
   );
 }

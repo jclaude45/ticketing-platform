@@ -448,3 +448,100 @@ export const DEFAULT_TEMPLATES: DefaultTemplate[] = [
     isDefault: true,
   },
 ];
+
+// ─── Races: the J-7 and J-1 messages to the confirmed runners ────────────────
+// A part between <!--if:x--> and <!--/if:x--> is dropped when the runner or the race has no x
+// (no bib yet, no pickup place set): the message never shows an empty line.
+
+const when = (key: string, html: string) => `<!--if:${key}-->${html}<!--/if:${key}-->`;
+
+const runnerBox = () => `
+    ${infoBox([
+      ['Épreuve', '{{raceName}}'],
+      ['Départ', '{{raceStart}}'],
+      ['Lieu', '{{eventVenue}}, {{eventCity}}'],
+    ])}
+    ${when('bibNumber', p('Votre dossard : <strong style="color:#111111;font-size:18px;">N° {{bibNumber}}</strong>'))}`;
+
+const pickupBlock = (intro: string) => when('pickupPlace', `
+    <p style="margin:22px 0 12px;font-family:${FONT};font-size:14px;font-weight:700;color:#111111;">Retrait des dossards</p>
+    ${p(intro)}
+    ${infoBox([['Lieu', '{{pickupPlace}}'], ['Jours et horaires', '{{pickupHours}}']])}
+    ${when('pickupMapUrl', p('<a href="{{pickupMapUrl}}" style="color:#111111;font-weight:bold;text-decoration:underline;">Voir le plan d’accès</a>'))}`);
+
+const advice = (items: string[]) => `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      ${items.map(item => `
+        <tr>
+          <td width="20" style="padding:4px 0;font-family:${FONT};font-size:14px;color:#111111;font-weight:700;vertical-align:top;">&#8250;</td>
+          <td style="padding:4px 0;font-family:${FONT};font-size:14px;color:#2b2b2b;line-height:1.5;vertical-align:top;">${item}</td>
+        </tr>`).join('')}
+    </table>`;
+
+const runnerCta = () => `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+      <tr><td align="center">
+        <a href="{{runnerUrl}}" class="btn" style="display:inline-block;padding:14px 30px;background:#111111;color:#ffffff;font-family:${FONT};font-size:15px;font-weight:bold;text-decoration:none;border-radius:999px;line-height:1.2;">Mon inscription</a>
+      </td></tr>
+    </table>
+    <p style="margin:18px 0 0;font-family:${FONT};font-size:13px;color:#6b6b6b;line-height:1.6;text-align:center;">
+      Parcours, horaires et informations : <a href="{{raceUrl}}" style="color:#6b6b6b;text-decoration:underline;">page de la course</a>
+    </p>`;
+
+const race7 = `
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0">
+  <tr><td class="pad" style="padding:32px;">
+    ${greeting()}
+    ${p('Dans <strong>7 jours</strong>, vous prenez le départ de <strong style="color:#111111;">{{eventName}}</strong>. Voici l’essentiel pour préparer votre course.')}
+    ${runnerBox()}
+    ${pickupBlock('Votre dossard est à retirer avant la course. Présentez le QR code de retrait de votre inscription et une pièce d’identité.')}
+    <p style="margin:22px 0 12px;font-family:${FONT};font-size:14px;font-weight:700;color:#111111;">Cette semaine</p>
+    ${advice([
+      'Reposez-vous et hydratez-vous bien les derniers jours.',
+      'Préparez votre tenue et vos chaussures : rien de neuf le jour de la course.',
+      'Repérez le lieu du départ et la façon de vous y rendre.',
+    ])}
+    ${runnerCta()}
+  </td></tr>
+</table>`;
+
+const race1 = `
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0">
+  <tr><td class="pad" style="padding:32px;">
+    ${greeting()}
+    ${p('C’est <strong>demain</strong> : <strong style="color:#111111;">{{eventName}}</strong>. Voici vos informations de course.')}
+    ${runnerBox()}
+    ${pickupBlock('Si votre dossard n’est pas encore retiré : présentez le QR code de retrait de votre inscription et une pièce d’identité.')}
+    <p style="margin:22px 0 12px;font-family:${FONT};font-size:14px;font-weight:700;color:#111111;">Pour demain</p>
+    ${advice([
+      'Arrivez au moins 45 minutes avant votre départ.',
+      'Accrochez votre dossard devant, bien visible.',
+      'Prenez un petit-déjeuner léger, au moins 2 heures avant.',
+    ])}
+    ${runnerCta()}
+  </td></tr>
+</table>`;
+
+/** The automatic messages of a race event, J-7 and J-1, to its confirmed runners */
+export const RACE_REMINDERS = {
+  REMINDER_7D: {
+    name: 'Rappel coureurs J-7',
+    subject: '{{eventName}} — J-7 : votre dossard et le retrait',
+    body: wrap(header('Dans 7 jours, le départ'), race7, '{{eventName}} a lieu dans 7 jours : votre épreuve, votre dossard et son retrait.'),
+  },
+  REMINDER_1D: {
+    name: 'Rappel coureurs J-1',
+    subject: '{{eventName}} — C’est demain : vos informations de course',
+    body: wrap(header('C’est demain'), race1, '{{eventName}} a lieu demain : votre départ, votre dossard et son retrait.'),
+  },
+} as const;
+
+/** Drops the parts whose value is empty, keeps the others (markers removed) */
+export function keepIfFilled(html: string, vars: Record<string, string | undefined>): string {
+  let out = html;
+  // Inner parts first: a part may hold another (the map link in the pickup block)
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/<!--if:(\w+)-->((?:(?!<!--if:)[\s\S])*?)<!--\/if:\1-->/g, (_, key, inner) => (vars[key] ? inner : ''));
+  }
+  return out;
+}

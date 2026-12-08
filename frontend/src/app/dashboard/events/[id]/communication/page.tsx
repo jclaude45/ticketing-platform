@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import type { OrganizerLimits } from '@/types';
 import { MailingListsTab, useMailingLists } from '@/components/communication/MailingLists';
 import { TestEmailButton } from '@/components/communication/TestEmailButton';
+import { useEvent } from '@/hooks/useEvents';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -152,6 +153,9 @@ export default function CommunicationPage() {
   const [editedTemplate, setEditedTemplate] = useState<Template | 'new' | null>(null);
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const queryClient = useQueryClient();
+  // A race: its audience is the confirmed runners, and its J-7 / J-1 messages are scheduled by ZAYA
+  const { data: event } = useEvent(eventId);
+  const race = event?.type === 'RACE';
 
   const { data: limitsData, isLoading: limitsLoading } = useQuery<OrganizerLimits>({
     queryKey: ['my-subscription-limits'],
@@ -474,6 +478,7 @@ export default function CommunicationPage() {
                   <CampaignRow
                     key={campaign.id}
                     campaign={campaign}
+                    race={race}
                     onSend={handleSend}
                     onDelete={handleDelete}
                     onView={setSelectedCampaign}
@@ -586,6 +591,7 @@ export default function CommunicationPage() {
         {activeTab === 'reminders' && (
           <ReminderTab
             campaigns={campaigns}
+            race={race}
             onSetupReminders={() => autoRemindersMutation.mutate()}
             isLoading={autoRemindersMutation.isPending}
             onSend={handleSend}
@@ -597,6 +603,7 @@ export default function CommunicationPage() {
       {showNewCampaign && (
         <NewCampaignModal
           eventId={eventId}
+          race={race}
           channelStatus={channelStatus}
           templates={templates}
           onClose={() => setShowNewCampaign(false)}
@@ -633,12 +640,14 @@ export default function CommunicationPage() {
 
 function CampaignRow({
   campaign,
+  race,
   onSend,
   onDelete,
   onView,
   isSending,
 }: {
   campaign: Campaign;
+  race?: boolean;
   onSend: (c: Campaign) => void;
   onDelete: (c: Campaign) => void;
   onView: (c: Campaign) => void;
@@ -671,7 +680,7 @@ function CampaignRow({
         )}
         <p className="text-xs text-gray-400 mt-1 flex items-center gap-1">
           <Users className="h-3 w-3" />
-          {campaign.list ? `Liste « ${campaign.list.name} » (${campaign.list._count.members})` : 'Tous les participants de l’événement'}
+          {campaign.list ? `Liste « ${campaign.list.name} » (${campaign.list._count.members})` : race ? 'Les coureurs confirmés' : 'Tous les participants de l’événement'}
         </p>
 
         {campaign.status === 'SENDING' && campaign._count.recipients > 0 && (
@@ -865,11 +874,13 @@ function TemplateCard({
 
 function ReminderTab({
   campaigns,
+  race,
   onSetupReminders,
   isLoading,
   onSend,
 }: {
   campaigns: Campaign[];
+  race?: boolean;
   onSetupReminders: () => void;
   isLoading: boolean;
   onSend: (c: Campaign) => void;
@@ -891,8 +902,9 @@ function ReminderTab({
           <div>
             <h3 className="font-semibold text-indigo-800 dark:text-indigo-300 mb-1">Rappels automatiques</h3>
             <p className="text-sm text-indigo-700 dark:text-indigo-400 leading-relaxed">
-              Envoyez automatiquement un email à tous les porteurs de billets 7 jours avant l'événement
-              (récapitulatif + billet) et à la veille (rappel d'urgence). Les emails sont programmés à 8h00.
+              {race
+                ? 'ZAYA écrit à tous les coureurs confirmés, et à eux seuls, 7 jours avant la course et la veille, à 8 h (heure de la course) : leur épreuve, leur dossard, le lieu et les horaires de retrait des dossards, le plan d’accès. Ces messages sont programmés dès que la course est publiée ; vous pouvez en modifier le texte. Si la limite d’envoi du jour est atteinte, l’envoi reprend seul l’heure suivante.'
+                : 'Envoyez automatiquement un email à tous les porteurs de billets 7 jours avant l\'événement (récapitulatif + billet) et à la veille (rappel d\'urgence). Les emails sont programmés à 8h00.'}
             </p>
             {!r7 || !r1 ? (
               <button
@@ -1020,12 +1032,14 @@ function ReminderTab({
 
 function NewCampaignModal({
   eventId,
+  race,
   channelStatus,
   templates,
   onClose,
   onCreated,
 }: {
   eventId: string;
+  race?: boolean;
   channelStatus?: ChannelStatus;
   templates: Template[];
   onClose: () => void;
@@ -1172,7 +1186,7 @@ function NewCampaignModal({
               onChange={e => setForm(f => ({ ...f, listId: e.target.value }))}
               className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
             >
-              <option value="">Tous les participants de cet événement</option>
+              <option value="">{race ? 'Les coureurs confirmés de cette course' : 'Tous les participants de cet événement'}</option>
               {lists.map(l => (
                 <option key={l.id} value={l.id}>Liste « {l.name} » — {l.memberCount} personne{l.memberCount > 1 ? 's' : ''}</option>
               ))}
