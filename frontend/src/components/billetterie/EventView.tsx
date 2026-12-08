@@ -15,6 +15,7 @@ import { EVENT_TYPE_LABELS } from '@/components/site/site-config';
 import { capitalize, formatEventDayTime, fromPriceLabel } from '@/components/site/format';
 import { DEFAULT_TIME_ZONE, utcOffsetLabel, zoneCity } from '@/lib/timezone';
 import { RaceSection } from '@/components/courses/RaceSection';
+import { onFavoritesChange, readFavorites, toggleFavorite } from '@/lib/favorites';
 
 export interface PublicEvent {
   id: string;
@@ -42,24 +43,17 @@ export interface PublicEvent {
   _count: { tickets: number };
 }
 
-const FAVORITES_KEY = 'zaya_favoris';
-
-function readFavorites(): string[] {
-  try { return JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]'); } catch { return []; }
-}
-
 /** Heart (favourite on this device) and share, over the poster */
 function PosterActions({ event }: { event: PublicEvent }) {
   const [liked, setLiked] = useState(false);
   const [copied, setCopied] = useState(false);
-  useEffect(() => setLiked(readFavorites().includes(event.id)), [event.id]);
+  useEffect(() => {
+    const sync = () => setLiked(readFavorites().includes(event.id));
+    sync();
+    return onFavoritesChange(sync);
+  }, [event.id]);
 
-  const toggleLike = () => {
-    const favs = readFavorites();
-    const next = favs.includes(event.id) ? favs.filter(f => f !== event.id) : [...favs, event.id];
-    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
-    setLiked(next.includes(event.id));
-  };
+  const toggleLike = () => setLiked(toggleFavorite(event.id));
   const share = async () => {
     const url = window.location.href.split('?')[0];
     if (navigator.share) {
@@ -207,7 +201,7 @@ export function EventView({ id, initialEvent }: { id: string; initialEvent?: Pub
               <span className="flex items-center gap-2"><MapPin className="h-7 w-7" strokeWidth={1.4} />{event.venue}</span>
             </div>
 
-            {isRace && <RaceSection eventId={event.id} timeZone={event.timeZone} ended={ended} />}
+            {isRace && <RaceSection eventId={event.id} eventName={event.name} timeZone={event.timeZone} ended={ended} />}
 
             {/* Price box */}
             {event.ticketTemplates.length > 0 && (

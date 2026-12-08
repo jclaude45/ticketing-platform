@@ -6,6 +6,7 @@ import { buyerUnitPrice } from '../billing/pricing';
 import { activeTier, checkBibRange, checkTiers, nextTier } from './race-rules';
 import { StorageService } from '../storage/storage.service';
 import { buildTrack, MAX_GPX_BYTES, type Track } from './gpx';
+import { DISTANCE_BANDS, RaceSearch, searchRaces } from './race-search';
 import { randomUUID } from 'crypto';
 
 /** What a registration may include (the race page shows them with an icon) */
@@ -16,6 +17,18 @@ const IMAGE_TYPES = [
   { mime: 'image/png', ext: 'png', magic: [0x89, 0x50, 0x4e, 0x47] },
   { mime: 'image/webp', ext: 'webp', magic: [0x52, 0x49, 0x46, 0x46] },
 ];
+
+/**
+ * A race's price on its cards: the cheapest paid race (« Dès 15 $ »), and whether one race is
+ * free; 0 only when every race open is free
+ */
+export function priceSummary(prices: number[]) {
+  const paid = prices.filter((p) => p > 0);
+  return {
+    minPrice: paid.length ? Math.min(...paid) : prices.length ? 0 : null,
+    freeRace: prices.some((p) => p === 0),
+  };
+}
 
 /** An https link, or null; `hosts`: the sites it may point to */
 function cleanUrl(v: string | null | undefined, what: string, hosts?: RegExp): string | null | undefined {
@@ -392,7 +405,7 @@ export class RacesService {
       return {
         id: e.id, name: e.name, startDate: e.startDate, timeZone: e.timeZone, city: e.city, bannerUrl: e.bannerUrl,
         distances: e.races.map((r) => Number(r.distanceKm)),
-        minPrice: prices.length ? Math.min(...prices) : null, currency: e.currency,
+        ...priceSummary(prices), currency: e.currency,
       };
     };
     const sameOrganizer = upcoming.filter((e) => e.organizerId === event.organizerId).slice(0, 4).map(card);
@@ -402,6 +415,38 @@ export class RacesService {
       .slice(0, 4)
       .map(card);
     return { sameOrganizer, similar };
+  }
+
+  /** The « Courses » section: upcoming published races, filtered, by date, with the filters' choices */
+  async search(f: RaceSearch, at = new Date()) {
+    const upcoming = await this.prisma.event.findMany({
+      where: { type: EventType.RACE, status: 'PUBLISHED', endDate: { gt: at } },
+      select: {
+        id: true, name: true, startDate: true, timeZone: true, city: true, venue: true, bannerUrl: true, currency: true, feePayer: true,
+        races: { select: { name: true, distanceKm: true, surface: true, startAt: true, availableCount: true, priceTiers: true }, orderBy: { distanceKm: 'desc' } },
+      },
+      orderBy: { startDate: 'asc' },
+      take: 500,
+    });
+    const searchable = upcoming.map((e) => ({ ...e, races: e.races.map((r) => ({ ...r, distanceKm: Number(r.distanceKm) })) }));
+    const { results, cities, months } = searchRaces(searchable, f);
+    return {
+      results: results.map((e) => {
+        const open = e.races
+          .map((r) => (r.startAt > at ? activeTier(r.priceTiers.map((t) => ({ ...t, amount: Number(t.amount) })), at) : null))
+          .filter((t): t is NonNullable<typeof t> => !!t);
+        return {
+          id: e.id, name: e.name, startDate: e.startDate, timeZone: e.timeZone, city: e.city, venue: e.venue, bannerUrl: e.bannerUrl,
+          currency: e.currency,
+          races: e.races.map((r) => ({ name: r.name, distanceKm: r.distanceKm, surface: r.surface })),
+          ...priceSummary(open.map((t) => buyerUnitPrice(t.amount, e.feePayer, e.currency))),
+          open: open.length > 0 && e.races.some((r) => r.availableCount > 0),
+        };
+      }),
+      cities,
+      months,
+      distances: Object.entries(DISTANCE_BANDS).map(([value, b]) => ({ value, label: b.label })),
+    };
   }
 
   // ─── Helpers ────────────────────────────────────────────────────────────────

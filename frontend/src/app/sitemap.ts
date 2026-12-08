@@ -8,6 +8,7 @@ const revalidate = 3600;
 const PAGES: { path: string; changeFrequency: 'daily' | 'monthly'; priority: number }[] = [
   { path: '/', changeFrequency: 'daily', priority: 1 },
   { path: '/billetterie', changeFrequency: 'daily', priority: 0.9 },
+  { path: '/courses', changeFrequency: 'daily', priority: 0.8 },
   { path: '/services', changeFrequency: 'monthly', priority: 0.8 },
   { path: '/tarifs', changeFrequency: 'monthly', priority: 0.8 },
   { path: '/cgu', changeFrequency: 'monthly', priority: 0.3 },

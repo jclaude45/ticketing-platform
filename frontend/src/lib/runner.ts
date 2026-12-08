@@ -145,7 +145,7 @@ export interface RaceTrack {
 
 export interface RelatedRace {
   id: string; name: string; startDate: string; timeZone: string; city: string; bannerUrl: string | null;
-  distances: number[]; minPrice: number | null; currency: string;
+  distances: number[]; minPrice: number | null; freeRace: boolean; currency: string;
 }
 
 export interface PublicRaces {
@@ -169,7 +169,21 @@ export interface TransferInfo {
   tshirtSizes: string[]; customFields: FormQuestion[]; rules: string | null;
 }
 
+export interface RaceListing {
+  id: string; name: string; startDate: string; timeZone: string; city: string; venue: string; bannerUrl: string | null; currency: string;
+  races: { name: string; distanceKm: number; surface: PublicRace['surface'] }[];
+  minPrice: number | null; freeRace: boolean; open: boolean;
+}
+
+export interface RaceSearchResult {
+  results: RaceListing[]; cities: string[]; months: string[]; distances: { value: string; label: string }[];
+}
+
 export const publicRaceApi = {
+  search: async (f: { distance?: string; surface?: string; month?: string; city?: string; ids?: string[] }) =>
+    unwrap<RaceSearchResult>(await client.get('/public/races', {
+      params: { ...f, ids: f.ids ? f.ids.join(',') || 'none' : undefined },
+    })),
   races: async (eventId: string) => unwrap<PublicRaces>(await client.get(`/public/events/${eventId}/races`)),
   related: async (eventId: string) =>
     unwrap<{ sameOrganizer: RelatedRace[]; similar: RelatedRace[] }>(await client.get(`/public/events/${eventId}/races/related`)),

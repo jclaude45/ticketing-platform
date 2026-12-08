@@ -15,6 +15,7 @@ import {
   INCLUDED_NAMES, publicRaceApi, raceTime, runnerApi, runnerError, SURFACES, videoEmbed, type PublicRace, type RelatedRace,
 } from '@/lib/runner';
 import { useSignedIn, PhoneSignIn } from '@/components/courses/PhoneSignIn';
+import { ShareButtons } from '@/components/courses/ShareButtons';
 
 // Leaflet needs the browser
 const CourseMap = dynamic(() => import('./CourseMap'), {
@@ -34,7 +35,7 @@ const INCLUDED_ICONS: Record<string, typeof Award> = {
  * map with its profile, what the registration includes, the bib pickup, the conditions shown
  * before buying, then video, photos, FAQ and other races.
  */
-export function RaceSection({ eventId, timeZone, ended }: { eventId: string; timeZone?: string; ended: boolean }) {
+export function RaceSection({ eventId, eventName, timeZone, ended }: { eventId: string; eventName: string; timeZone?: string; ended: boolean }) {
   const { data, isLoading } = useQuery({ queryKey: ['public-races', eventId], queryFn: () => publicRaceApi.races(eventId) });
   const { data: related } = useQuery({ queryKey: ['public-races-related', eventId], queryFn: () => publicRaceApi.related(eventId) });
   const signedIn = useSignedIn();
@@ -67,6 +68,7 @@ export function RaceSection({ eventId, timeZone, ended }: { eventId: string; tim
           {data.labels.map(l => <span key={l} className="rounded-full bg-black px-3 py-1 text-sm font-semibold text-white">{l}</span>)}
         </div>
       )}
+      <div className="mt-5"><ShareButtons title={eventName} path={`/billetterie/${eventId}`} /></div>
 
       <section className="mt-8 lg:mt-11">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -276,7 +278,12 @@ function RelatedRaces({ title, races }: { title: string; races: RelatedRace[] })
               <p className="truncate text-[16px] font-bold group-hover:underline">{e.name}</p>
               <p className="text-sm text-[#555]">{day(e.startDate, e.timeZone)} · {e.city}</p>
               <p className="text-sm text-[#555]">{e.distances.map(d => `${d.toLocaleString('fr-FR')} km`).join(' · ')}</p>
-              {e.minPrice !== null && <p className="text-sm font-semibold">{e.minPrice === 0 ? 'Gratuit' : `Dès ${money(e.minPrice, e.currency)}`}</p>}
+              {e.minPrice !== null && (
+                <p className="text-sm font-semibold">
+                  {e.minPrice === 0 ? 'Gratuit' : `Dès ${money(e.minPrice, e.currency)}`}
+                  {e.freeRace && e.minPrice !== 0 && <span className="font-normal text-[#555]"> · une épreuve gratuite</span>}
+                </p>
+              )}
             </div>
           </Link>
         ))}
