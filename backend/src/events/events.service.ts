@@ -84,7 +84,7 @@ export class EventsService implements OnApplicationBootstrap {
 
   async create(organizerId: string, dto: CreateEventDto) {
     if (new Date(dto.endDate) <= new Date(dto.startDate)) {
-      throw new BadRequestException('End date must be after start date');
+      throw new BadRequestException('La fin doit venir après le début (le même jour, c\'est possible)');
     }
     await this.subscriptionService.checkEventCreation(organizerId);
     const bannerUrl = await this.storeBanner(dto.bannerUrl);
@@ -231,7 +231,7 @@ export class EventsService implements OnApplicationBootstrap {
     }
 
     if (dto.startDate && dto.endDate && new Date(dto.endDate) <= new Date(dto.startDate)) {
-      throw new BadRequestException('End date must be after start date');
+      throw new BadRequestException('La fin doit venir après le début (le même jour, c\'est possible)');
     }
     // A « Course » keeps its races: not turned into another type, and its dates keep every start
     if (event.type === EventType.RACE && (dto.type || dto.startDate || dto.endDate)) {

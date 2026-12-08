@@ -194,6 +194,19 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
     timerRef.current = setTimeout(() => { saveDraft().catch(() => {}); }, DRAFT_DELAY_MS);
   }, [isEdit, saveDraft]);
 
+  // A start typed while the end is empty or before it: the end is put on the same day, 6 hours
+  // later (23:59 at most), so a one-day event only needs its end time changed
+  const startValue = watch('startDate');
+  useEffect(() => {
+    if (!startValue || startValue.length < 16) return;
+    const end = getValues('endDate');
+    if (end && end > startValue) return;
+    const [day, time] = startValue.split('T');
+    const minutes = Math.min(23 * 60 + 59, Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) + 6 * 60);
+    const next = `${day}T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    if (next > startValue) setValue('endDate', next, { shouldDirty: true });
+  }, [startValue, getValues, setValue]);
+
   // Any change of a field or of the tariffs (not the first render)
   useEffect(() => {
     if (isEdit) return;
@@ -377,7 +390,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
               <Field label="Début" error={errors.startDate?.message} required>
                 <input {...register('startDate')} type="datetime-local" className={inputClass} />
               </Field>
-              <Field label="Fin" error={errors.endDate?.message} required>
+              <Field label="Fin" error={errors.endDate?.message} required hint="Le même jour si l'événement dure une journée">
                 <input {...register('endDate')} type="datetime-local" className={inputClass} />
               </Field>
             </div>

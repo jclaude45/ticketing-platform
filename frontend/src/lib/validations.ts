@@ -97,6 +97,10 @@ export const createEventSchema = z.object({
   endDate: z.string().min(1, 'La date de fin est requise'),
   totalCapacity: z.number().int().positive('La capacité doit être un nombre positif'),
   bannerUrl: z.string().optional(),
+}).refine((d) => !d.startDate || !d.endDate || d.endDate > d.startDate, {
+  // Same-day events are fine (6:00 to 12:00): only the end before the start is refused
+  path: ['endDate'],
+  message: 'La fin doit venir après le début (le même jour, c\'est possible : de 6 h à 12 h par exemple)',
 });
 
 export const generateTicketsSchema = z.object({
