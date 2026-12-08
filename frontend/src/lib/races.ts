@@ -126,7 +126,36 @@ export const racesApi = {
     (await apiClient.get(`/events/${eventId}/race/runners/${id}/files/${kind}`, { responseType: 'blob' })).data as Blob,
   timingCsv: async (eventId: string) =>
     (await apiClient.get(`/events/${eventId}/race/runners/export/timing.csv`, { responseType: 'blob' })).data as Blob,
+
+  results: async (eventId: string, f: { raceId?: string; q?: string }) =>
+    unwrap<ResultsPage>(await apiClient.get(`/events/${eventId}/race/results`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })),
+  importResults: async (eventId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return unwrap<ImportReport>(await apiClient.post(`/events/${eventId}/race/results/import`, form, MULTIPART));
+  },
+  resultsSettings: async (eventId: string, s: { ageCategories?: AgeCategory[]; rankByNetTime?: boolean; published?: boolean }) =>
+    unwrap<ResultsPage>(await apiClient.put(`/events/${eventId}/race/results/settings`, s)),
+  clearResults: async (eventId: string, raceId?: string) =>
+    unwrap<{ deleted: number }>(await apiClient.delete(`/events/${eventId}/race/results`, { params: raceId ? { raceId } : {} })),
 };
+
+// ─── Results ──────────────────────────────────────────────────────────────
+
+export type ResultStatus = 'FINISHED' | 'DNF' | 'DNS' | 'DSQ';
+export const RESULT_STATUS: Record<ResultStatus, string> = { FINISHED: 'Arrivé', DNF: 'Abandon', DNS: 'Non partant', DSQ: 'Disqualifié' };
+export interface AgeCategory { label: string; min: number }
+export interface ResultRow {
+  id: string; raceId: string; race: string; bib: number | null; firstName: string; lastName: string; sex: string; club: string | null;
+  status: ResultStatus; officialTime: string; netTime: string;
+  overallRank: number | null; sexRank: number | null; category: string | null; categoryRank: number | null;
+}
+export interface ResultsPage {
+  settings: { ageCategories: AgeCategory[]; rankByNetTime: boolean; publishedAt: string | null };
+  races: { id: string; name: string; finished: number; dnf: number; dns: number; dsq: number }[];
+  results: ResultRow[];
+}
+export interface ImportReport { imported: number; rejected: number; errors: { line: number; bib: string; message: string }[] }
 
 export const SURFACE_LABELS: Record<Surface, string> = { ROAD: 'Route', TRAIL: 'Trail', MIXED: 'Mixte' };
 
