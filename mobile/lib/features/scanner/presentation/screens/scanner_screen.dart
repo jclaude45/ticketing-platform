@@ -17,13 +17,15 @@ import '../../../accreditation/presentation/screens/accreditation_result_screen.
 import '../../../events/presentation/providers/events_provider.dart';
 import '../../../merch/data/merch_pickup.dart';
 import '../../../merch/presentation/merch_pickup_screen.dart';
+import '../../../bibs/data/bib_pickup.dart';
+import '../../../bibs/presentation/bib_pickup_screen.dart';
 import '../../../sync/presentation/providers/sync_provider.dart';
 import '../../domain/entities/validation_result.dart';
 import '../providers/scanner_provider.dart';
 import '../widgets/qr_scanner_widget.dart';
 import '../widgets/scan_overlay.dart';
 
-enum ScanMode { tickets, badges, merch }
+enum ScanMode { tickets, badges, merch, bibs }
 
 /// Arguments of the /scanner route (a plain event id is also accepted)
 class ScannerArgs {
@@ -131,6 +133,8 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
       await _handleAccreditationScan(code);
     } else if (_scanMode == ScanMode.merch) {
       await _handleMerch(qrContent: code);
+    } else if (_scanMode == ScanMode.bibs) {
+      await _handleBib(code);
     } else {
       await _handleTicketScan(code);
     }
@@ -252,6 +256,30 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     }
   }
 
+  /// Bib pickup desk of a race: the runner's pickup QR (online, or the phone's list without network)
+  Future<void> _handleBib(String qrContent) async {
+    if (_merchBusy) return;
+    setState(() => _merchBusy = true);
+    try {
+      final runner = await getIt<BibRepository>().lookup(widget.eventId, qrContent);
+      if (!mounted) return;
+      _triggerFlash(runner.canHandOver ? AppColors.validGreen : AppColors.usedRed);
+      await _showResult(() => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => BibPickupScreen(eventId: widget.eventId, runner: runner)),
+          ));
+      ref.read(syncNotifierProvider.notifier).refreshPending();
+    } catch (e) {
+      ScanFeedback.instance.refused();
+      _triggerFlash(AppColors.usedRed);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.usedRed));
+      }
+    } finally {
+      if (mounted) setState(() => _merchBusy = false);
+    }
+  }
+
   Future<void> _typeMerchCode() async {
     final controller = TextEditingController();
     final code = await showDialog<String>(
@@ -295,6 +323,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     (mode: ScanMode.tickets, label: 'Billets', icon: Icons.confirmation_number_outlined),
     (mode: ScanMode.badges, label: 'Badges', icon: Icons.badge_outlined),
     (mode: ScanMode.merch, label: 'Boutique', icon: Icons.shopping_bag_outlined),
+    (mode: ScanMode.bibs, label: 'Dossards', icon: Icons.directions_run_rounded),
   ];
 
   @override
@@ -307,7 +336,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     final isProcessing = switch (_scanMode) {
       ScanMode.tickets => scannerState.isProcessing,
       ScanMode.badges => accState.isProcessing,
-      ScanMode.merch => _merchBusy,
+      ScanMode.merch || ScanMode.bibs => _merchBusy,
     };
     // Yellow of the charter; orange when tickets are checked with the offline list
     final frameColor = _scanMode == ScanMode.tickets && !isOnline ? AppColors.statusOffline : AppColors.eventCard;
@@ -366,6 +395,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
                       ScanMode.tickets => 'Placez le QR code dans le cadre',
                       ScanMode.badges => 'Scannez le badge du membre',
                       ScanMode.merch => isOnline ? 'Scannez le QR de retrait de la commande' : 'Le retrait boutique nécessite une connexion',
+                      ScanMode.bibs => 'Scannez le QR de retrait du coureur',
                     },
                     style: zcText(ZcSize.body, color: Colors.white.withValues(alpha: 0.8)),
                   ),
@@ -416,6 +446,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
                     ScanMode.tickets => 'Scanner les billets',
                     ScanMode.badges => 'Scanner les badges',
                     ScanMode.merch => 'Retrait boutique',
+                    ScanMode.bibs => 'Retrait des dossards',
                   },
                   style: zcText(ZcSize.title, weight: ZcWeight.bold, color: fg),
                 ),
@@ -505,7 +536,8 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
       ),
       child: Row(
         children: [
-          for (final m in _modes)
+          // « Dossards » only on a race
+          for (final m in _modes.where((m) => m.mode != ScanMode.bibs || (ref.watch(eventByIdProvider(widget.eventId))?.isRace ?? false)))
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -598,6 +630,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
                 ScanMode.tickets => 'Visez le QR code du billet avec le scanner du terminal.',
                 ScanMode.badges => 'Visez le badge du membre avec le scanner du terminal.',
                 ScanMode.merch => 'Visez le QR de retrait de la commande avec le scanner du terminal.',
+                ScanMode.bibs => 'Visez le QR de retrait du coureur avec le scanner du terminal.',
               },
               textAlign: TextAlign.center,
               style: zcText(ZcSize.body, color: AppColors.grey, height: 1.5),

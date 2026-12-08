@@ -5,6 +5,7 @@ import '../../../events/presentation/providers/events_provider.dart';
 import '../../../scanner/domain/entities/scan_sync_report.dart';
 import '../../../scanner/domain/repositories/scanner_repository.dart';
 import '../../domain/sync_usecase.dart';
+import '../../../bibs/data/bib_pickup.dart';
 
 class SyncState {
   final bool isSyncing;
@@ -57,7 +58,8 @@ class SyncNotifier extends StateNotifier<SyncState> {
 
   Future<void> refreshPending() async {
     try {
-      final count = await _scanner.getPendingScanCount();
+      // Entries and bib hand-overs waiting for the network
+      final count = await _scanner.getPendingScanCount() + await getIt<BibRepository>().pendingCount();
       if (mounted) state = state.copyWith(pending: count, error: state.error);
     } catch (_) {}
   }

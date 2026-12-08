@@ -193,6 +193,42 @@ class LocalDatabase {
     ''');
 
     await _createV2(db);
+    await _createV6(db);
+  }
+
+  /// v6: bib pickup desk of races. The runners' list (like the tickets' one, for the desk
+  /// without network), whether the race requires a certificate, and the hand-overs to send.
+  Future<void> _createV6(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${AppConstants.raceBibsTable} (
+        id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        bib_number INTEGER,
+        name TEXT NOT NULL,
+        race TEXT NOT NULL,
+        tshirt_size TEXT,
+        certificate_status TEXT NOT NULL,
+        checked_in_at TEXT
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_race_bibs_event ON ${AppConstants.raceBibsTable}(event_id)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${AppConstants.bibPacksTable} (
+        event_id TEXT PRIMARY KEY,
+        certificate_required INTEGER NOT NULL,
+        downloaded_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${AppConstants.pendingHandoversTable} (
+        id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        handed_at TEXT NOT NULL,
+        retry_count INTEGER DEFAULT 0,
+        error TEXT
+      )
+    ''');
   }
 
   /// v2: when each event's ticket list was downloaded, and which ticket a pending scan is for.
@@ -214,6 +250,7 @@ class LocalDatabase {
     if (oldVersion < 3) await _upgradeV3(db);
     if (oldVersion < 4) await _upgradeV4(db);
     if (oldVersion < 5) await _upgradeV5(db);
+    if (oldVersion < 6) await _createV6(db);
   }
 
   /// v5: ZAYA's QR tag of guest tickets (a guest let in by name sends it like a scanned QR).
@@ -540,6 +577,9 @@ class LocalDatabase {
 
   Future<void> clearAll() async {
     final db = await database;
+    await db.delete(AppConstants.raceBibsTable);
+    await db.delete(AppConstants.bibPacksTable);
+    await db.delete(AppConstants.pendingHandoversTable);
     await db.delete(AppConstants.offlinePacksTable);
     await db.delete(AppConstants.scanLogsTable);
     await db.delete(AppConstants.pendingScansTable);

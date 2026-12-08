@@ -43,7 +43,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // Terminal trigger pressed here: open the scanner on that code (shop pickup from Guichet)
     _triggerSub = HardwareScanner.instance.scans.listen((code) {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      final mode = _tab == 1 ? ScanMode.merch : ScanMode.tickets;
+      // Guichet of a race: the bib pickup desk first
+      final isRace = ref.read(eventByIdProvider(widget.eventId))?.isRace ?? false;
+      final mode = _tab == 1 ? (isRace ? ScanMode.bibs : ScanMode.merch) : ScanMode.tickets;
       Navigator.pushNamed(context, '/scanner', arguments: ScannerArgs(widget.eventId, mode: mode, initialCode: code))
           .then((_) => refreshEvent(ref, widget.eventId));
     });
@@ -64,7 +66,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget build(BuildContext context) {
     final tabs = [
       ScannerTab(eventId: widget.eventId, active: _tab == 0),
-      GuichetTab(eventId: widget.eventId, active: _tab == 1),
+      GuichetTab(eventId: widget.eventId, active: _tab == 1, isRace: ref.watch(eventByIdProvider(widget.eventId))?.isRace ?? false),
       GuestsTab(eventId: widget.eventId),
       DataTab(eventId: widget.eventId, active: _tab == 3),
       SettingsTab(eventId: widget.eventId),
