@@ -96,6 +96,17 @@ enum ParticipantStatus {
   CANCELLED
 }
 
+/// A runner's result, from the timer's file
+enum ResultStatus {
+  FINISHED
+  /// Did not finish
+  DNF
+  /// Did not start
+  DNS
+  /// Disqualified
+  DSQ
+}
+
 enum CertificateStatus {
   TO_PROVIDE
   /// Sent, waiting for the organizer
@@ -305,6 +316,7 @@ model Race {
   priceTiers   RacePriceTier[]
   participants Participant[]
   waitlist     RaceWaitlistEntry[]
+  results      RaceResult[]
 
   @@index([eventId])
 }
@@ -365,6 +377,7 @@ model Participant {
   transfers RaceTransfer[]
   deferral  RaceDeferral?
   refund    Refund?
+  result    RaceResult?
 
   @@unique([raceId, bibNumber])
   @@index([eventId])
@@ -509,6 +522,12 @@ model RaceSettings {
   pickupPlace         String?
   pickupHours         String?
   pickupMapUrl        String?
+  /// Age categories of the rankings: [{ label, min }] (age on the race day), sorted by age
+  ageCategories       Json?
+  /// Rankings by net time (chip) instead of the official time (gun)
+  rankByNetTime       Boolean   @default(false)
+  /// Results shown on the public page (null: being checked by the organizer)
+  resultsPublishedAt  DateTime?
   /// When ZAYA scheduled the J-7 and J-1 messages to the runners (once: a deleted one stays deleted)
   remindersSetAt      DateTime?
   updatedAt           DateTime  @updatedAt
@@ -1343,4 +1362,29 @@ model CustomerSession {
   customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
   @@index([customerId])
+}
+
+/// A runner's result, imported from the timer's CSV; ranks computed by ZAYA after each import
+model RaceResult {
+  id            String       @id @default(uuid())
+  participantId String       @unique
+  raceId        String
+  eventId       String
+  status        ResultStatus
+  /// Gun time and chip time, in milliseconds
+  officialMs    Int?
+  netMs         Int?
+  /// Ranks of an arrived runner: overall, among their sex, among their sex and age category
+  overallRank   Int?
+  sexRank       Int?
+  category      String?
+  categoryRank  Int?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  race        Race        @relation(fields: [raceId], references: [id], onDelete: Cascade)
+
+  @@index([raceId, overallRank])
+  @@index([eventId])
 }

@@ -17,6 +17,8 @@ import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { MAX_RUNNER_FILE } from './private-files';
 import { BibPickupService } from './bib-pickup.service';
+import { RaceResultsService, ResultsSettingsDto } from './race-results.service';
+import { MAX_RESULTS_BYTES } from './race-results';
 import { ControllerAccess } from '../common/decorators/controller-access.decorator';
 import { CustomerGuard } from '../customer/customer.guard';
 import {
@@ -323,6 +325,42 @@ export class OrganizerRunnersController {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(f.buffer);
+  }
+}
+
+/** Organizer: the race's results, imported from the timer's CSV, ranked, then published. */
+@ApiTags('Races')
+@ApiBearerAuth('JWT-auth')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ORGANIZER, Role.ADMIN, Role.SUPER_ADMIN)
+@Controller('events/:eventId/race/results')
+export class OrganizerResultsController {
+  constructor(private readonly results: RaceResultsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Results by rank, per race, searched by name or bib; the rankings settings' })
+  list(@Param('eventId') eventId: string, @CurrentUser() user: any, @Query('raceId') raceId?: string, @Query('q') q?: string) {
+    return this.results.list(eventId, user.id, user.role, raceId, q);
+  }
+
+  @Post('import')
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'The timer\'s CSV (bib, official time, net time, status): lines in error reported, the others saved' })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_RESULTS_BYTES, files: 1 } }))
+  import(@Param('eventId') eventId: string, @CurrentUser() user: any, @UploadedFile() file: Express.Multer.File) {
+    return this.results.importCsv(eventId, user.id, user.role, file);
+  }
+
+  @Put('settings')
+  @ApiOperation({ summary: 'Age categories, ranking time (official or net), publication' })
+  settings(@Param('eventId') eventId: string, @CurrentUser() user: any, @Body() dto: ResultsSettingsDto) {
+    return this.results.settings(eventId, user.id, user.role, dto);
+  }
+
+  @Delete()
+  @ApiOperation({ summary: 'Remove the results of a race (or all), before importing a corrected file' })
+  clear(@Param('eventId') eventId: string, @CurrentUser() user: any, @Query('raceId') raceId?: string) {
+    return this.results.clear(eventId, user.id, user.role, raceId);
   }
 }
 

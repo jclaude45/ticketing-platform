@@ -50,6 +50,7 @@ export function RaceNav({ eventId }: { eventId: string }) {
     { label: 'Épreuves', path: '/epreuves' },
     { label: 'Réglages', path: '/reglages' },
     { label: 'Coureurs', path: '/coureurs' },
+    { label: 'Résultats', path: '/resultats' },
   ];
   // Messages to the runners (J-7, J-1, free messages): the event's Communication page
   const sub = pathname.slice(base.length);
