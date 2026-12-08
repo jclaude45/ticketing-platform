@@ -66,6 +66,34 @@ export class RacesController {
     return this.races.replaceTiers(eventId, raceId, user.id, user.role, dto.priceTiers);
   }
 
+  @Post('races/:raceId/track')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('gpx', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  @ApiOperation({ summary: 'The race\'s course from a GPX file (map and elevation profile)' })
+  saveTrack(@Param('eventId') eventId: string, @Param('raceId') raceId: string, @CurrentUser() user: any, @UploadedFile() gpx: Express.Multer.File) {
+    return this.races.saveTrack(eventId, raceId, user.id, user.role, gpx);
+  }
+
+  @Delete('races/:raceId/track')
+  @ApiOperation({ summary: 'Remove the race\'s course' })
+  deleteTrack(@Param('eventId') eventId: string, @Param('raceId') raceId: string, @CurrentUser() user: any) {
+    return this.races.deleteTrack(eventId, raceId, user.id, user.role);
+  }
+
+  @Post('gallery')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('photo', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  @ApiOperation({ summary: 'Add a photo to the race page (12 at most)' })
+  addPhoto(@Param('eventId') eventId: string, @CurrentUser() user: any, @UploadedFile() photo: Express.Multer.File) {
+    return this.races.addPhoto(eventId, user.id, user.role, photo);
+  }
+
+  @Delete('gallery')
+  @ApiOperation({ summary: 'Remove a photo of the race page' })
+  removePhoto(@Param('eventId') eventId: string, @CurrentUser() user: any, @Query('url') url: string) {
+    return this.races.removePhoto(eventId, user.id, user.role, url);
+  }
+
   @Delete('races/:raceId')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Delete a race no runner registered to' })

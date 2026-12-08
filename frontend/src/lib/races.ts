@@ -9,9 +9,16 @@ export type RaceFieldType = 'CHOICE' | 'TEXT' | 'YESNO' | 'DATE' | 'FILE';
 
 export interface PriceTier { id?: string; label: string; amount: number; startsAt: string; endsAt: string; active?: boolean }
 
+/** A course read from a GPX: simplified points [lat, lon, elevation] and their distance along the way */
+export interface Track {
+  points: [number, number, number | null][]; km: number[]; lengthKm: number;
+  climb: number | null; descent: number | null; minEle: number | null; maxEle: number | null;
+}
+
 export interface Race {
   id: string; name: string; distanceKm: number; surface: Surface; startAt: string; capacity: number;
   minAge: number | null; position: number; bibStart: number; bibEnd: number; taken: number; priceTiers: PriceTier[];
+  track?: Track | null; gpxUrl?: string | null;
 }
 
 export interface RaceField {
@@ -27,7 +34,15 @@ export interface RaceSettings {
   deferralDeadline: string | null; deferralFee: number | null;
   refundPolicy: string | null; refundDeadline: string | null;
   rules: string | null; tshirtSizes: string[]; customFields: RaceField[]; maxFreePerOrder: number;
+  included: string[]; labels: string[]; faq: { q: string; a: string }[]; gallery: string[]; videoUrl: string | null;
+  pickupPlace: string | null; pickupHours: string | null; pickupMapUrl: string | null;
 }
+
+/** What a registration may include, as the race page names them */
+export const INCLUDED_LABELS: Record<string, string> = {
+  MEDAL: 'Médaille', TIMING_CHIP: 'Puce de chronométrage', TSHIRT: 'T-shirt', REFRESHMENTS: 'Ravitaillements',
+  BAG_DROP: 'Consigne', MEDICAL: 'Assistance médicale',
+};
 
 export interface RaceSetup { currency: string; settings: RaceSettings; races: Race[] }
 
@@ -68,6 +83,9 @@ export interface RunnerFilters {
 
 const unwrap = <T>(res: { data: any }): T => (res.data?.data ?? res.data) as T;
 
+/** Files: without the client's default JSON type, the browser sets multipart with its boundary */
+const MULTIPART = { headers: { 'Content-Type': undefined as unknown as string }, timeout: 120000 };
+
 export const racesApi = {
   setup: async (eventId: string) => unwrap<RaceSetup>(await apiClient.get(`/events/${eventId}/race`)),
   saveSettings: async (eventId: string, s: Partial<RaceSettings>) => unwrap<RaceSettings>(await apiClient.put(`/events/${eventId}/race/settings`, s)),
@@ -77,6 +95,19 @@ export const racesApi = {
   replaceTiers: async (eventId: string, raceId: string, priceTiers: PriceTier[]) =>
     unwrap<Race>(await apiClient.put(`/events/${eventId}/race/races/${raceId}/price-tiers`, { priceTiers })),
   deleteRace: async (eventId: string, raceId: string) => unwrap(await apiClient.delete(`/events/${eventId}/race/races/${raceId}`)),
+  saveTrack: async (eventId: string, raceId: string, gpx: File) => {
+    const form = new FormData();
+    form.append('gpx', gpx);
+    return unwrap<Race>(await apiClient.post(`/events/${eventId}/race/races/${raceId}/track`, form, MULTIPART));
+  },
+  deleteTrack: async (eventId: string, raceId: string) => unwrap<Race>(await apiClient.delete(`/events/${eventId}/race/races/${raceId}/track`)),
+  addPhoto: async (eventId: string, photo: File) => {
+    const form = new FormData();
+    form.append('photo', photo);
+    return unwrap<{ gallery: string[] }>(await apiClient.post(`/events/${eventId}/race/gallery`, form, MULTIPART));
+  },
+  removePhoto: async (eventId: string, url: string) =>
+    unwrap<{ gallery: string[] }>(await apiClient.delete(`/events/${eventId}/race/gallery`, { params: { url } })),
 
   dashboard: async (eventId: string) => unwrap<RaceDashboard>(await apiClient.get(`/events/${eventId}/race/dashboard`)),
   runners: async (eventId: string, f: RunnerFilters) =>

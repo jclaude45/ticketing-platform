@@ -37,7 +37,7 @@ function setup(opts: { event?: any; races?: any[]; settings?: any } = {}) {
     },
     $transaction: jest.fn((arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
   };
-  return { service: new RacesService(prisma), prisma };
+  return { service: new RacesService(prisma, {} as any), prisma };
 }
 
 const newRace = {
@@ -127,5 +127,33 @@ describe('RacesService (public)', () => {
     expect((await service.getPublic('ev', new Date('2027-01-15T00:00:00Z'))).races[0]).toMatchObject({ full: true, open: false });
     await expect(setup({ event: { ...event, status: 'DRAFT' } }).service.getPublic('ev')).rejects.toThrow(NotFoundException);
     await expect(setup({ event: { ...event, type: 'CONCERT' } }).service.getPublic('ev')).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('RacesService (race page)', () => {
+  it('saves what is included, labels, FAQ, video and the bib pickup', async () => {
+    const { service } = setup();
+    const saved: any = await service.saveSettings('ev', 'org', Role.ORGANIZER, {
+      included: ['medal', 'TIMING_CHIP', 'MEDAL'],
+      labels: [' Parcours plat ', 'Course officielle'],
+      faq: [{ q: 'Y a-t-il un vestiaire ?', a: 'Oui, au départ.' }],
+      videoUrl: 'https://www.youtube.com/watch?v=abc',
+      pickupPlace: 'Stade des Martyrs',
+      pickupHours: 'Samedi 12 juin, 10 h – 18 h',
+      pickupMapUrl: 'https://maps.google.com/?q=Stade+des+Martyrs',
+    } as any);
+    expect(saved.included).toEqual(['MEDAL', 'TIMING_CHIP']);
+    expect(saved.labels).toEqual(['Parcours plat', 'Course officielle']);
+    expect(saved.faq).toEqual([{ q: 'Y a-t-il un vestiaire ?', a: 'Oui, au départ.' }]);
+    expect(saved.pickupPlace).toBe('Stade des Martyrs');
+  });
+
+  it('refuses an unknown item, a video from elsewhere, twice the same label and a half FAQ entry', async () => {
+    const save = (dto: any) => setup().service.saveSettings('ev', 'org', Role.ORGANIZER, dto);
+    await expect(save({ included: ['PIZZA'] })).rejects.toThrow(/inconnu/);
+    await expect(save({ videoUrl: 'https://example.com/video.mp4' })).rejects.toThrow(/YouTube/);
+    await expect(save({ videoUrl: 'http://youtube.com/watch?v=a' })).rejects.toThrow(/https/);
+    await expect(save({ labels: ['Plat', 'plat'] })).rejects.toThrow(/une seule fois/);
+    await expect(save({ faq: [{ q: 'Question ?', a: '' }] })).rejects.toThrow(/question et réponse/);
   });
 });

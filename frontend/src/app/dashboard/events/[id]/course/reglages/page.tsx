@@ -3,11 +3,12 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ImagePlus, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Field, RaceNav, SelectField, inputClass } from '@/components/races/race-ui';
-import { apiError, racesApi, type RaceField, type RaceFieldType, type RaceSettings } from '@/lib/races';
+import { apiError, INCLUDED_LABELS, racesApi, type RaceField, type RaceFieldType, type RaceSettings } from '@/lib/races';
+import { resolveMediaUrl } from '@/lib/api';
 import { DEFAULT_TIME_ZONE, isoToWall, wallToIso } from '@/lib/timezone';
 import { useEvent } from '@/hooks/useEvents';
 import { cn } from '@/lib/utils';
@@ -24,6 +25,8 @@ interface Draft {
   deferral: boolean; deferralDeadline: string; deferralFee: string;
   refundPolicy: string; refundDeadline: string; rules: string;
   tshirtSizes: string; maxFreePerOrder: string; customFields: RaceField[];
+  included: string[]; labels: string; faq: { q: string; a: string }[]; videoUrl: string;
+  pickupPlace: string; pickupHours: string; pickupMapUrl: string;
 }
 
 const toDraft = (s: RaceSettings, tz: string): Draft => ({
@@ -32,6 +35,8 @@ const toDraft = (s: RaceSettings, tz: string): Draft => ({
   deferral: !!s.deferralDeadline, deferralDeadline: isoToWall(s.deferralDeadline, tz), deferralFee: s.deferralFee == null ? '' : String(s.deferralFee),
   refundPolicy: s.refundPolicy ?? '', refundDeadline: isoToWall(s.refundDeadline, tz), rules: s.rules ?? '',
   tshirtSizes: s.tshirtSizes.join(', '), maxFreePerOrder: String(s.maxFreePerOrder), customFields: s.customFields ?? [],
+  included: s.included ?? [], labels: (s.labels ?? []).join(', '), faq: s.faq ?? [], videoUrl: s.videoUrl ?? '',
+  pickupPlace: s.pickupPlace ?? '', pickupHours: s.pickupHours ?? '', pickupMapUrl: s.pickupMapUrl ?? '',
 });
 
 /** Rules of a « Course » shown before buying, and the organizer's questions */
@@ -64,6 +69,13 @@ export default function RaceSettingsPage() {
         rules: d.rules.trim() || null,
         tshirtSizes: d.tshirtSizes.split(',').map(s => s.trim()).filter(Boolean),
         maxFreePerOrder: Number(d.maxFreePerOrder) || 10,
+        included: d.included,
+        labels: d.labels.split(',').map(l => l.trim()).filter(Boolean),
+        faq: d.faq.filter(x => x.q.trim() || x.a.trim()),
+        videoUrl: d.videoUrl.trim() || null,
+        pickupPlace: d.pickupPlace.trim() || null,
+        pickupHours: d.pickupHours.trim() || null,
+        pickupMapUrl: d.pickupMapUrl.trim() || null,
         customFields: d.customFields.map(f => ({
           ...f,
           help: f.help?.trim() || null,
@@ -171,6 +183,62 @@ export default function RaceSettingsPage() {
         </Field>
       </section>
 
+      <section className="space-y-4 border-b border-gray-200 pb-6 dark:border-gray-800">
+        <h2 className="text-lg font-bold text-black dark:text-white">Page de la course</h2>
+        <div>
+          <p className="mb-2 text-sm font-medium text-black dark:text-gray-200">Ce que comprend l&apos;inscription</p>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(INCLUDED_LABELS).map(([k, l]) => {
+              const on = draft.included.includes(k);
+              return (
+                <button key={k} type="button" onClick={() => update({ included: on ? draft.included.filter(x => x !== k) : [...draft.included, k] })}
+                  className={cn('rounded-full px-3.5 py-1.5 text-sm font-medium', on ? 'bg-black text-white dark:bg-white dark:text-black' : 'border border-gray-200 dark:border-gray-700')}>
+                  {l}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Labels" hint="5 au plus, séparés par des virgules">
+            <input value={draft.labels} onChange={e => update({ labels: e.target.value })} placeholder="Parcours plat, Course officielle" className={inputClass} />
+          </Field>
+          <Field label="Vidéo" hint="Lien YouTube, Facebook ou Vimeo">
+            <input value={draft.videoUrl} onChange={e => update({ videoUrl: e.target.value })} placeholder="https://www.youtube.com/watch?v=…" className={inputClass} />
+          </Field>
+        </div>
+        <Gallery eventId={eventId} photos={data?.settings.gallery ?? []} />
+        <div>
+          <p className="mb-2 text-sm font-medium text-black dark:text-gray-200">Questions fréquentes</p>
+          <div className="space-y-3">
+            {draft.faq.map((x, i) => (
+              <div key={i} className="grid gap-2 rounded-xl border border-gray-200 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto] dark:border-gray-800">
+                <input value={x.q} onChange={e => update({ faq: draft.faq.map((y, j) => (j === i ? { ...y, q: e.target.value } : y)) })} maxLength={200} placeholder="Question" className={inputClass} />
+                <textarea value={x.a} onChange={e => update({ faq: draft.faq.map((y, j) => (j === i ? { ...y, a: e.target.value } : y)) })} maxLength={2000} rows={2} placeholder="Réponse" className={cn(inputClass, 'resize-none')} />
+                <button type="button" onClick={() => update({ faq: draft.faq.filter((_, j) => j !== i) })} className="self-start rounded-full p-2 text-gray-500 hover:text-red-600" aria-label="Retirer la question"><Trash2 className="h-4 w-4" /></button>
+              </div>
+            ))}
+          </div>
+          {draft.faq.length < 20 && (
+            <button type="button" onClick={() => update({ faq: [...draft.faq, { q: '', a: '' }] })} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium underline-offset-4 hover:underline">
+              <Plus className="h-4 w-4" /> Ajouter une question fréquente
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="space-y-4 border-b border-gray-200 pb-6 dark:border-gray-800">
+        <div>
+          <h2 className="text-lg font-bold text-black dark:text-white">Retrait des dossards</h2>
+          <p className="text-sm text-gray-500">Affiché sur la page de la course et rappelé dans les messages aux inscrits.</p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Lieu"><input value={draft.pickupPlace} onChange={e => update({ pickupPlace: e.target.value })} maxLength={200} placeholder="Stade des Martyrs, porte 4" className={inputClass} /></Field>
+          <Field label="Jours et heures"><input value={draft.pickupHours} onChange={e => update({ pickupHours: e.target.value })} maxLength={500} placeholder="Vendredi 11 et samedi 12 juin, 10 h – 18 h" className={inputClass} /></Field>
+          <Field label="Plan d'accès" hint="Lien Google Maps ou autre" className="sm:col-span-2"><input value={draft.pickupMapUrl} onChange={e => update({ pickupMapUrl: e.target.value })} placeholder="https://maps.google.com/…" className={inputClass} /></Field>
+        </div>
+      </section>
+
       <section className="space-y-4">
         <div>
           <h2 className="text-lg font-bold text-black dark:text-white">Questions du formulaire</h2>
@@ -249,5 +317,49 @@ export default function RaceSettingsPage() {
         </div>
       </div>
     </form>
+  );
+}
+
+/** Photos of the race page: added and removed at once (not with « Enregistrer ») */
+function Gallery({ eventId, photos }: { eventId: string; photos: string[] }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['race-setup', eventId] });
+  const add = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true);
+    try {
+      for (const f of Array.from(files)) await racesApi.addPhoto(eventId, f);
+      refresh();
+    } catch (err) {
+      toast.error(apiError(err, 'Photo refusée'));
+      refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (url: string) => {
+    try { await racesApi.removePhoto(eventId, url); refresh(); } catch (err) { toast.error(apiError(err, 'Suppression impossible')); }
+  };
+  return (
+    <div>
+      <p className="mb-2 text-sm font-medium text-black dark:text-gray-200">Galerie ({photos.length}/12)</p>
+      <div className="flex flex-wrap gap-3">
+        {photos.map(u => (
+          <div key={u} className="relative h-24 w-24 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={resolveMediaUrl(u)!} alt="" className="h-full w-full object-cover" />
+            <button type="button" onClick={() => remove(u)} className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white" aria-label="Retirer la photo"><X className="h-3.5 w-3.5" /></button>
+          </div>
+        ))}
+        {photos.length < 12 && (
+          <label className="flex h-24 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 text-xs text-gray-500 hover:border-black dark:border-gray-700">
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImagePlus className="h-5 w-5" />}
+            Ajouter
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" disabled={busy} onChange={e => { add(e.target.files); e.target.value = ''; }} />
+          </label>
+        )}
+      </div>
+    </div>
   );
 }

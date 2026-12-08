@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Download, Loader2, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PageHeader } from '@/components/common/PageHeader';
 import { money } from '@/components/billing/payout-format';
@@ -11,6 +11,8 @@ import { Field, Pill, RaceNav, SelectField, dateFr, inputClass } from '@/compone
 import { apiError, racesApi, SURFACE_LABELS, type Race, type Surface } from '@/lib/races';
 import { DEFAULT_TIME_ZONE, isoToWall, wallToIso } from '@/lib/timezone';
 import { useEvent } from '@/hooks/useEvents';
+import { ElevationProfile } from '@/components/races/ElevationProfile';
+import { resolveMediaUrl } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 interface TierDraft { label: string; amount: string; startsAt: string; endsAt: string }
@@ -138,6 +140,7 @@ export default function RacesPage() {
                   );
                 })}
               </div>
+              <CourseBlock eventId={eventId} race={r} onChange={refresh} />
             </div>
           )))}
 
@@ -228,6 +231,55 @@ export default function RacesPage() {
             </form>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** The race's course: its GPX sent, read back as length, climb and profile */
+function CourseBlock({ eventId, race, onChange }: { eventId: string; race: Race; onChange: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const send = useMutation({
+    mutationFn: (file: File) => racesApi.saveTrack(eventId, race.id, file),
+    onSuccess: () => { toast.success('Parcours enregistré'); onChange(); },
+    onError: (err) => toast.error(apiError(err, 'GPX illisible')),
+  });
+  const remove = useMutation({
+    mutationFn: () => racesApi.deleteTrack(eventId, race.id),
+    onSuccess: () => { toast.success('Parcours retiré'); onChange(); },
+    onError: (err) => toast.error(apiError(err, 'Suppression impossible')),
+  });
+  const t = race.track;
+  const gap = t ? Math.abs(t.lengthKm - race.distanceKm) / race.distanceKm : 0;
+
+  return (
+    <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-800">
+      <input ref={input} type="file" accept=".gpx,application/gpx+xml" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) send.mutate(f); e.target.value = ''; }} />
+      {t ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="flex items-center gap-2 font-medium text-black dark:text-white">
+              <Route className="h-4 w-4" /> Parcours : {t.lengthKm.toLocaleString('fr-FR')} km
+              {t.climb !== null && <span className="font-normal text-gray-500">· D+ {t.climb} m · D− {t.descent} m</span>}
+            </span>
+            <span className="flex gap-2">
+              {race.gpxUrl && (
+                <a href={resolveMediaUrl(race.gpxUrl)!} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-xs dark:border-gray-700"><Download className="h-3.5 w-3.5" /> GPX</a>
+              )}
+              <button type="button" disabled={send.isPending} onClick={() => input.current?.click()} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-xs dark:border-gray-700">Remplacer</button>
+              <button type="button" disabled={remove.isPending} onClick={() => confirm('Retirer le parcours ?') && remove.mutate()} className="inline-flex h-8 items-center rounded-full px-2 text-xs text-gray-500 hover:text-red-600">Retirer</button>
+            </span>
+          </div>
+          {gap > 0.1 && (
+            <p className="mt-2 text-xs text-amber-700">Le tracé mesure {t.lengthKm.toLocaleString('fr-FR')} km pour une épreuve de {race.distanceKm.toLocaleString('fr-FR')} km : vérifiez le fichier.</p>
+          )}
+          <ElevationProfile km={t.km} points={t.points} className="mt-3 h-24 w-full text-black dark:text-white" />
+        </>
+      ) : (
+        <button type="button" disabled={send.isPending} onClick={() => input.current?.click()} className="inline-flex items-center gap-2 text-sm font-medium text-black underline-offset-4 hover:underline dark:text-white">
+          {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          Ajouter le parcours (fichier GPX)
+        </button>
       )}
     </div>
   );

@@ -104,6 +104,24 @@ export class RaceSettingsDto {
 
   @ApiPropertyOptional({ example: 10 })
   @IsOptional() @IsInt() @Min(1) @Max(500) maxFreePerOrder?: number;
+
+  @ApiPropertyOptional({ example: ['MEDAL', 'TIMING_CHIP', 'TSHIRT'], description: 'What the registration includes' })
+  @IsOptional() @IsArray() @ArrayMaxSize(6) @IsString({ each: true }) included?: string[];
+
+  @ApiPropertyOptional({ example: ['Parcours plat'], description: '5 labels at most' })
+  @IsOptional() @IsArray() @ArrayMaxSize(5) @IsString({ each: true }) @MaxLength(30, { each: true }) labels?: string[];
+
+  @ApiPropertyOptional({ description: 'Questions and answers: [{ q, a }], 20 at most' })
+  @IsOptional() @IsArray() @ArrayMaxSize(20) faq?: { q: string; a: string }[];
+
+  @ApiPropertyOptional({ description: 'YouTube, Facebook or Vimeo link' })
+  @IsOptional() @IsString() @MaxLength(500) videoUrl?: string | null;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) pickupPlace?: string | null;
+  @ApiPropertyOptional({ example: 'Vendredi 11 et samedi 12 juin, 10 h – 18 h' })
+  @IsOptional() @IsString() @MaxLength(500) pickupHours?: string | null;
+  @ApiPropertyOptional({ description: 'Map link of the pickup place (Google Maps…)' })
+  @IsOptional() @IsString() @MaxLength(500) pickupMapUrl?: string | null;
 }
 
 // ─── Runner: registration ─────────────────────────────────────────────────────
