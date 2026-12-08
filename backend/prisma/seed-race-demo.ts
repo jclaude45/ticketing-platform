@@ -21,7 +21,12 @@ async function main() {
   try {
     const organizer = await prisma.user.findUnique({ where: { email } });
     if (!organizer) throw new Error(`Aucun compte ${email}`);
-    await prisma.event.deleteMany({ where: { organizerId: organizer.id, name: NAME } });
+    // The previous example, with the registrations and orders made on it (local tests)
+    const previous = await prisma.event.findMany({ where: { organizerId: organizer.id, name: NAME }, select: { id: true } });
+    const ids = previous.map((e) => e.id);
+    await prisma.participant.deleteMany({ where: { eventId: { in: ids } } });
+    await prisma.payment.deleteMany({ where: { eventId: { in: ids } } });
+    await prisma.event.deleteMany({ where: { id: { in: ids } } });
 
     // Sunday 13 June 2027, Kinshasa (UTC+1)
     const event = await prisma.event.create({

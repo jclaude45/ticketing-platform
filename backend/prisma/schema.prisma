@@ -87,6 +87,15 @@ enum RaceSurface {
   MIXED
 }
 
+enum ParticipantStatus {
+  /// Place held while the order is paid (15 minutes)
+  PENDING_PAYMENT
+  CONFIRMED
+  TRANSFERRED
+  DEFERRED
+  CANCELLED
+}
+
 enum ScanResult {
   VALID
   ALREADY_USED
@@ -261,10 +270,63 @@ model Race {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  event      Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  priceTiers RacePriceTier[]
+  event        Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  priceTiers   RacePriceTier[]
+  participants Participant[]
 
   @@index([eventId])
+}
+
+/// A runner on a race, one per bib. Registered by a ZAYA account (often for several runners:
+/// a club, a family); paid with the order (Payment), or confirmed at once when free.
+model Participant {
+  id              String            @id @default(uuid())
+  raceId          String
+  eventId         String
+  /// Account that registered the runner (signed in by SMS code)
+  customerId      String?
+  /// Order that paid it; null for an order of free races only
+  paymentId       String?
+  /// Reference shared by the runners of one order (the payment reference when paid)
+  orderRef        String
+  firstName       String
+  lastName        String
+  /// Day of birth (no time): the age is counted on the race day
+  birthDate       DateTime          @db.Date
+  /// F or M
+  sex             String
+  /// ISO 3166 code (CD, FR...)
+  nationality     String
+  email           String
+  phone           String
+  emergencyName   String
+  emergencyPhone  String
+  tshirtSize      String?
+  club            String?
+  /// Answers to the organizer's questions, by question id
+  customValues    Json?
+  rulesAcceptedAt DateTime
+  /// Price of the race when ordered (listed price, before ZAYA's fee) and its tier
+  price           Decimal           @db.Decimal(10, 2)
+  tierLabel       String
+  bibNumber       Int?
+  status          ParticipantStatus @default(PENDING_PAYMENT)
+  confirmedAt     DateTime?
+  /// Bib handed over at the pickup desk
+  checkedInAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  race     Race      @relation(fields: [raceId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payment  Payment?  @relation(fields: [paymentId], references: [id])
+
+  @@unique([raceId, bibNumber])
+  @@index([eventId])
+  @@index([paymentId])
+  @@index([orderRef])
+  @@index([customerId])
+  @@index([phone])
 }
 
 /// A dated price of a race (« Early bird » until 31 January, then the normal price): the one
@@ -850,9 +912,10 @@ model Payment {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
-  event      Event       @relation(fields: [eventId], references: [id])
-  refund     Refund?
-  merchOrder MerchOrder?
+  event        Event         @relation(fields: [eventId], references: [id])
+  refund       Refund?
+  merchOrder   MerchOrder?
+  participants Participant[]
 
   @@index([reference])
   @@index([orderNumber])
@@ -1108,7 +1171,8 @@ model Customer {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions CustomerSession[]
+  sessions     CustomerSession[]
+  participants Participant[]
 }
 
 /// The phone a customer is signed in on: one at a time, so a ticket's QR shows on one device only

@@ -129,8 +129,10 @@ export class OrganizerAlertsService {
       });
       if (!pay) return;
       const tickets = Array.isArray(pay.ticketsData) ? pay.ticketsData.length : 0;
+      // A race order lists its runners (each with a bib) instead of tickets
+      const runners = Array.isArray(pay.ticketsData) && (pay.ticketsData[0] as any)?.bibNumber !== undefined;
       const amount = `${Number(pay.amount).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${pay.currency}`;
-      const what = `${tickets} billet${tickets > 1 ? 's' : ''} · ${amount}`;
+      const what = `${tickets} ${runners ? 'inscription' : 'billet'}${tickets > 1 ? 's' : ''} · ${amount}`;
       try {
         this.realtime.emitToEvent(pay.event.id, 'sale:new', {
           eventId: pay.event.id, paymentId: pay.id, reference: pay.reference, amount: Number(pay.amount),

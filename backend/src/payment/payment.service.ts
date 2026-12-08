@@ -1,4 +1,5 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, BadRequestException, NotFoundException, Optional } from '@nestjs/common';
+import type { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { QrcodeService } from '../qrcode/qrcode.service';
@@ -16,6 +17,8 @@ import { buyerUnitPrice, flexPayAmount, roundMoney, ticketFeeSplit } from '../bi
 import { normalizeDrcPhone } from '../common/phone';
 import { flexPayReference } from '../common/flexpay-reference';
 import { assertMailDomain } from '../common/email/mail-domain';
+import { confirmRaceOrder, isRaceOrder, releaseRacePlaces } from '../races/race-orders';
+import { ConfirmationJob, ExpireHoldJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from '../races/race-queue';
 
 export type PaymentMethod = 'mobile_money' | 'card';
 
@@ -42,6 +45,7 @@ export class PaymentService {
     private readonly publicService: PublicService,
     private readonly shop: ShopService,
     private readonly organizerAlerts: OrganizerAlertsService,
+    @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly raceQueue?: Queue,
   ) {
     this.FLEXPAY_TOKEN = this.config.get<string>('FLEXPAY_TOKEN') || '';
     this.FLEXPAY_MERCHANT = this.config.get<string>('FLEXPAY_MERCHANT') || '';
@@ -220,7 +224,10 @@ export class PaymentService {
     }
   }
 
-  private async initiateCard(payment: any, event: any, total: number, currency: string, appBase: string, apiBackend: string) {
+  private async initiateCard(
+    payment: any, event: any, total: number, currency: string, appBase: string, apiBackend: string,
+    returnPath = '/billetterie/payment',
+  ) {
     try {
       const res = await axios.post(
         this.FLEXPAY_CARD_URL,
@@ -230,11 +237,11 @@ export class PaymentService {
           reference: payment.reference,
           amount: flexPayAmount(total, currency),
           currency,
-          description: `Billets — ${event.name}`,
+          description: `${returnPath.startsWith('/courses') ? 'Inscriptions' : 'Billets'} — ${event.name}`,
           callback_url: `${apiBackend}/api/v1/public/payments/callback`,
-          approve_url: `${appBase}/billetterie/payment/success?reference=${payment.reference}`,
-          cancel_url: `${appBase}/billetterie/payment/cancel?reference=${payment.reference}`,
-          decline_url: `${appBase}/billetterie/payment/decline?reference=${payment.reference}`,
+          approve_url: `${appBase}${returnPath}/success?reference=${payment.reference}`,
+          cancel_url: `${appBase}${returnPath}/cancel?reference=${payment.reference}`,
+          decline_url: `${appBase}${returnPath}/decline?reference=${payment.reference}`,
         },
         { headers: { 'Content-Type': 'application/json' } },
       );
@@ -347,6 +354,115 @@ export class PaymentService {
     return { status: payment.status, tickets: payment.ticketsData, merchOrder: await this.shop.orderSummaryForPayment(payment.id) };
   }
 
+  // ─── Race orders ────────────────────────────────────────────────────────────
+
+  /**
+   * Starts the payment of a race order: the order and its runners are created together with
+   * their places taken (`createRunners`, in the same transaction), the places are given back
+   * if the order is not paid within 15 minutes, then FlexPay is asked as for tickets.
+   * The order carries no ticket line: its runners are its lines.
+   */
+  async initiateRaceOrder(o: {
+    eventId: string;
+    eventName: string;
+    holder: { name: string; email: string; phone: string };
+    /** Mobile money number that pays, when not the account's */
+    payerPhone?: string;
+    paymentMethod: 'mobile_money' | 'card';
+    amount: number;
+    ticketAmount: number;
+    feeAmount: number;
+    feePayer: string;
+    netAmount: number;
+    currency: string;
+    createRunners: (tx: Prisma.TransactionClient, payment: { id: string; reference: string }) => Promise<void>;
+  }) {
+    const reference = flexPayReference('ZAYA-');
+    const appBase = this.config.get<string>('frontend.publicUrl') || 'https://zaya.live';
+    const apiBackend = this.config.get<string>('BACKEND_URL') || 'https://api.zaya.live';
+
+    const payment = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.payment.create({
+        data: {
+          reference,
+          eventId: o.eventId,
+          holderName: o.holder.name,
+          holderEmail: o.holder.email,
+          holderPhone: o.holder.phone,
+          amount: o.amount,
+          currency: o.currency,
+          paymentMethod: o.paymentMethod,
+          ticketAmount: o.ticketAmount,
+          feeAmount: o.feeAmount,
+          feePayer: o.feePayer,
+          netAmount: o.netAmount,
+          items: [],
+        },
+      });
+      await o.createRunners(tx, created);
+      return created;
+    });
+
+    try {
+      await this.raceQueue?.add(RaceJob.EXPIRE_HOLD, { paymentId: payment.id } satisfies ExpireHoldJob, {
+        delay: HOLD_MINUTES * 60 * 1000, jobId: `expire-${payment.id}`, removeOnComplete: true, removeOnFail: 100,
+      });
+      if (o.paymentMethod === 'mobile_money') {
+        return await this.initiateMobileMoney(
+          payment, { holderPhone: o.payerPhone ?? o.holder.phone } as InitiatePaymentDto, o.amount, o.currency, apiBackend,
+        );
+      }
+      return await this.initiateCard(payment, { name: o.eventName }, o.amount, o.currency, appBase, apiBackend, '/courses/paiement');
+    } catch (err) {
+      // Nothing will be paid: the runners are cancelled and the places freed now
+      await this.failPayment(payment);
+      throw err;
+    }
+  }
+
+  /**
+   * 15 minutes after a race order: paid, it is confirmed; otherwise its places go back on sale,
+   * even if FlexPay is still waiting for the buyer. A payment confirmed later takes places
+   * again if some are left (see completeRaceOrder).
+   */
+  async expireRaceHold(paymentId: string) {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || payment.status !== 'PENDING') return;
+    if (payment.orderNumber) {
+      const verification = await this.verifyWithFlexPay(payment.orderNumber, Number(payment.amount));
+      if (verification === 'VERIFIED') return this.claimAndGenerate(payment);
+    }
+    await this.failPayment(payment);
+    this.logger.log(`Race order ${payment.reference} not paid within ${HOLD_MINUTES} minutes: places released`);
+  }
+
+  /**
+   * A paid race order: its runners are confirmed with their bibs. Paid after its places were
+   * released and none is left: throws, and claimAndGenerate tells the organizer (to refund).
+   */
+  private async completeRaceOrder(payment: any, providerRef: string | undefined, placesHeld: boolean) {
+    await this.prisma.$transaction((tx) => confirmRaceOrder(tx, payment.id, placesHeld));
+    const runners = await this.prisma.participant.findMany({
+      where: { paymentId: payment.id, status: 'CONFIRMED' },
+      select: { id: true, firstName: true, lastName: true, bibNumber: true, race: { select: { name: true } } },
+      orderBy: { bibNumber: 'asc' },
+    });
+    await this.prisma.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: 'COMPLETED',
+        providerRef,
+        ticketsData: runners.map((r) => ({
+          participantId: r.id, name: `${r.firstName} ${r.lastName}`, race: r.race.name, bibNumber: r.bibNumber,
+        })) as any,
+      },
+    });
+    void this.organizerAlerts.saleCompleted(payment.id);
+    await this.raceQueue?.add(RaceJob.CONFIRMATION, { participantIds: runners.map((r) => r.id) } satisfies ConfirmationJob, {
+      attempts: 3, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: true, removeOnFail: 100,
+    }).catch((err) => this.logger.error(`Cannot queue the confirmation of ${payment.reference}: ${err.message}`));
+  }
+
   /**
    * Every 15 minutes: settles orders still pending after an hour (callback lost, buyer gone,
    * push refused). FlexPay decides; an order FlexPay never received or never settled is
@@ -379,6 +495,8 @@ export class PaymentService {
     const failed = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.payment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { status: 'FAILED' } });
       if (!claimed.count) return false;
+      // A race order: its runners are cancelled and their places go back on sale
+      await releaseRacePlaces(tx, payment.id);
       const row = await tx.payment.findUnique({ where: { id: payment.id }, select: { items: true } });
       for (const item of (row?.items ?? []) as OrderItem[]) {
         if (!item.held) continue;
@@ -462,6 +580,7 @@ export class PaymentService {
   }
 
   private async generateTicketsForPayment(payment: any, providerRef: string | undefined, seatsHeld: boolean) {
+    if (await isRaceOrder(this.prisma, payment.id)) return this.completeRaceOrder(payment, providerRef, seatsHeld);
     const event = await this.prisma.event.findUnique({
       where: { id: payment.eventId },
       select: {
