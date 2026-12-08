@@ -363,6 +363,47 @@ export class RacesService {
     };
   }
 
+  /**
+   * Under a race's page: the organizer's other upcoming races, and similar ones from other
+   * organizers (same city, or a race distance within 25 % of one of this event's)
+   */
+  async related(eventId: string, at = new Date()) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { organizerId: true, city: true, races: { select: { distanceKm: true } } },
+    });
+    if (!event) throw new NotFoundException('Cette course n\'est pas disponible');
+    const upcoming = await this.prisma.event.findMany({
+      where: { type: EventType.RACE, status: 'PUBLISHED', endDate: { gt: at }, id: { not: eventId } },
+      select: {
+        id: true, name: true, startDate: true, timeZone: true, city: true, bannerUrl: true, currency: true, feePayer: true, organizerId: true,
+        races: { select: { distanceKm: true, startAt: true, priceTiers: true }, orderBy: { distanceKm: 'desc' } },
+      },
+      orderBy: { startDate: 'asc' },
+      take: 200,
+    });
+    const mine = event.races.map((r) => Number(r.distanceKm));
+    const near = (d: number) => mine.some((m) => Math.abs(d - m) <= m * 0.25);
+    const card = (e: (typeof upcoming)[number]) => {
+      const prices = e.races
+        .map((r) => activeTier(r.priceTiers.map((t) => ({ ...t, amount: Number(t.amount) })), at))
+        .filter((t): t is NonNullable<typeof t> => !!t)
+        .map((t) => buyerUnitPrice(t.amount, e.feePayer, e.currency));
+      return {
+        id: e.id, name: e.name, startDate: e.startDate, timeZone: e.timeZone, city: e.city, bannerUrl: e.bannerUrl,
+        distances: e.races.map((r) => Number(r.distanceKm)),
+        minPrice: prices.length ? Math.min(...prices) : null, currency: e.currency,
+      };
+    };
+    const sameOrganizer = upcoming.filter((e) => e.organizerId === event.organizerId).slice(0, 4).map(card);
+    const similar = upcoming
+      .filter((e) => e.organizerId !== event.organizerId)
+      .filter((e) => e.city.trim().toLowerCase() === event.city.trim().toLowerCase() || e.races.some((r) => near(Number(r.distanceKm))))
+      .slice(0, 4)
+      .map(card);
+    return { sameOrganizer, similar };
+  }
+
   // ─── Helpers ────────────────────────────────────────────────────────────────
 
   private async findRace(eventId: string, raceId: string) {

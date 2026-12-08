@@ -133,6 +133,19 @@ export interface PublicRace {
   placesLeft: number; full: boolean; open: boolean;
   price: { label: string; amount: number; free: boolean; until: string } | null;
   nextPrice: { label: string; amount: number; from: string } | null;
+  track: RaceTrack | null;
+  gpxUrl: string | null;
+}
+
+/** A course read from the organizer's GPX: points [lat, lon, elevation] and their distance along the way */
+export interface RaceTrack {
+  points: [number, number, number | null][]; km: number[]; lengthKm: number;
+  climb: number | null; descent: number | null; minEle: number | null; maxEle: number | null;
+}
+
+export interface RelatedRace {
+  id: string; name: string; startDate: string; timeZone: string; city: string; bannerUrl: string | null;
+  distances: number[]; minPrice: number | null; currency: string;
 }
 
 export interface PublicRaces {
@@ -145,6 +158,8 @@ export interface PublicRaces {
     refund: { policy: string | null; deadline: string | null };
   };
   rules: string | null; tshirtSizes: string[]; customFields: FormQuestion[]; maxFreePerOrder: number;
+  included: string[]; labels: string[]; faq: { q: string; a: string }[]; gallery: string[]; videoUrl: string | null;
+  pickup: { place: string | null; hours: string | null; mapUrl: string | null } | null;
 }
 
 export interface TransferInfo {
@@ -156,6 +171,8 @@ export interface TransferInfo {
 
 export const publicRaceApi = {
   races: async (eventId: string) => unwrap<PublicRaces>(await client.get(`/public/events/${eventId}/races`)),
+  related: async (eventId: string) =>
+    unwrap<{ sameOrganizer: RelatedRace[]; similar: RelatedRace[] }>(await client.get(`/public/events/${eventId}/races/related`)),
   event: async (eventId: string) => unwrap<{ id: string; name: string; venue: string; city: string; timeZone?: string; bannerUrl?: string | null; startDate: string; type?: string }>(
     await client.get(`/public/events/${eventId}`)),
   transfer: async (token: string) => unwrap<TransferInfo>(await client.get(`/public/race-transfers/${token}`)),
@@ -164,6 +181,31 @@ export const publicRaceApi = {
 };
 
 export const SURFACES: Record<PublicRace['surface'], string> = { ROAD: 'Route', TRAIL: 'Trail', MIXED: 'Mixte' };
+
+export const INCLUDED_NAMES: Record<string, string> = {
+  MEDAL: 'Médaille', TIMING_CHIP: 'Puce de chronométrage', TSHIRT: 'T-shirt', REFRESHMENTS: 'Ravitaillements',
+  BAG_DROP: 'Consigne', MEDICAL: 'Assistance médicale',
+};
+
+/** The embeddable address of a YouTube, Vimeo or Facebook video link, or null */
+export function videoEmbed(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\.|^m\./, '');
+    if (host === 'youtu.be') return `https://www.youtube-nocookie.com/embed/${u.pathname.slice(1)}`;
+    if (host === 'youtube.com') {
+      const id = u.searchParams.get('v') ?? u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]+)/)?.[1];
+      return id ? `https://www.youtube-nocookie.com/embed/${id}` : null;
+    }
+    if (host === 'vimeo.com') {
+      const id = u.pathname.match(/^\/(\d+)/)?.[1];
+      return id ? `https://player.vimeo.com/video/${id}` : null;
+    }
+    if (host === 'facebook.com' || host === 'fb.watch') return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}&show_text=false`;
+  } catch { /* not a link */ }
+  return null;
+}
 
 /** "dim. 13 juin, 06:00" in the event's zone */
 export const raceTime = (iso: string, tz = 'Africa/Kinshasa', withYear = false) =>

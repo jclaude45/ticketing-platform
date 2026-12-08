@@ -15,6 +15,7 @@ const ALLOWED: RegExp[] = [
   /^\/public\/events\/[\w-]+\/shop$/,
   // Races of a « Course », a bib transfer link, a waiting-list invitation
   /^\/public\/events\/[\w-]+\/races$/,
+  /^\/public\/events\/[\w-]+\/races\/related$/,
   /^\/public\/race-transfers\/[\w-]+$/,
   /^\/public\/race-waitlist\/[\w-]+$/,
   /^\/public\/events\/[\w-]+\/initiate-payment$/,

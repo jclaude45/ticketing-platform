@@ -157,3 +157,25 @@ describe('RacesService (race page)', () => {
     await expect(save({ faq: [{ q: 'Question ?', a: '' }] })).rejects.toThrow(/question et réponse/);
   });
 });
+
+describe('RacesService (related races)', () => {
+  it('lists the organizer\'s other races, and similar ones by city or close distance', async () => {
+    const { service, prisma } = setup();
+    const tierNow = [{ label: 'N', amount: new Prisma.Decimal(10), startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-12-01T00:00:00Z') }];
+    const other = (id: string, organizerId: string, city: string, km: number) => ({
+      id, name: id, startDate: new Date('2027-07-01T06:00:00Z'), timeZone: 'Africa/Kinshasa', city, bannerUrl: null,
+      currency: 'USD', feePayer: 'ORGANIZER', organizerId, races: [{ distanceKm: new Prisma.Decimal(km), startAt: new Date('2027-07-01T06:00:00Z'), priceTiers: tierNow }],
+    });
+    prisma.event.findUnique.mockResolvedValue({ organizerId: 'org', city: 'Kinshasa', races: [{ distanceKm: new Prisma.Decimal(42.195) }] });
+    prisma.event.findMany = jest.fn().mockResolvedValue([
+      other('mine', 'org', 'Lubumbashi', 10),
+      other('same-city', 'x', ' kinshasa ', 5),
+      other('close-distance', 'y', 'Goma', 38),
+      other('unrelated', 'z', 'Goma', 10),
+    ]);
+    const res = await service.related('ev', new Date('2027-02-01T00:00:00Z'));
+    expect(res.sameOrganizer.map((e) => e.id)).toEqual(['mine']);
+    expect(res.similar.map((e) => e.id)).toEqual(['same-city', 'close-distance']);
+    expect(res.similar[0]).toMatchObject({ distances: [5], minPrice: 10, currency: 'USD' });
+  });
+});
