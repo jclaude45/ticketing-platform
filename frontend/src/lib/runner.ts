@@ -69,6 +69,8 @@ export interface MyRegistration {
   payment: { reference: string; status: string } | null;
   qr: string | null;
   registeredByMe: boolean;
+  canReview: boolean;
+  review: MyReview | null;
   result: {
     id: string; status: 'FINISHED' | 'DNF' | 'DNS' | 'DSQ'; sex: string; officialTime: string; netTime: string;
     overallRank: number | null; sexRank: number | null; category: string | null; categoryRank: number | null;
@@ -100,6 +102,9 @@ export const runnerApi = {
   startTransfer: (id: string, to: { email?: string; phone?: string }) =>
     call<{ sentTo: string; delivered: boolean }>({ method: 'POST', url: `/customer/registrations/${id}/transfer`, data: to }),
   cancelTransfer: (id: string) => call({ method: 'DELETE', url: `/customer/registrations/${id}/transfer` }),
+  saveReview: (id: string, review: { rating: number; comment: string }) =>
+    call<MyReview>({ method: 'PUT', url: `/customer/registrations/${id}/review`, data: review }),
+  deleteReview: (id: string) => call({ method: 'DELETE', url: `/customer/registrations/${id}/review` }),
   acceptTransfer: (token: string, runner: Omit<RunnerInput, 'raceId'>, pay: PayChoice) =>
     call<PaymentStart>({ method: 'POST', url: `/customer/race-transfers/${token}/accept`, data: { runner, ...pay } }),
   defer: (id: string, reason: string, proof: File, pay: PayChoice) => {
@@ -197,9 +202,17 @@ export const publicRaceApi = {
   transfer: async (token: string) => unwrap<TransferInfo>(await client.get(`/public/race-transfers/${token}`)),
   waitlist: async (token: string) => unwrap<{ eventId: string; race: { id: string; name: string }; expiresAt: string }>(await client.get(`/public/race-waitlist/${token}`)),
   paymentStatus: async (reference: string) => unwrap<{ status: string }>(await client.get(`/public/payments/${reference}/status`)),
+  reviews: async (eventId: string) => unwrap<PublicReviews>(await client.get(`/public/events/${eventId}/reviews`)),
   results: async (eventId: string, f: { raceId?: string; q?: string; page?: number }) =>
     unwrap<PublicResults>(await client.get(`/public/events/${eventId}/results`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })),
 };
+
+export type ReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export interface MyReview { rating: number; comment: string; status: ReviewStatus; note: string | null }
+export interface PublicReviews {
+  count: number; average: number | null;
+  reviews: { id: string; rating: number; comment: string; race: string; author: string; date: string | null }[];
+}
 
 /** The finisher's certificate (PDF), through the site's public proxy */
 export const certificateUrl = (eventId: string, resultId: string) => `/api/public/events/${eventId}/results/${resultId}/certificate.pdf`;

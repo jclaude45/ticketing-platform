@@ -107,6 +107,13 @@ enum ResultStatus {
   DSQ
 }
 
+/// A runner's review of a race: published once the organizer approves it
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum CertificateStatus {
   TO_PROVIDE
   /// Sent, waiting for the organizer
@@ -378,6 +385,7 @@ model Participant {
   deferral  RaceDeferral?
   refund    Refund?
   result    RaceResult?
+  review    RaceReview?
 
   @@unique([raceId, bibNumber])
   @@index([eventId])
@@ -1387,4 +1395,24 @@ model RaceResult {
 
   @@index([raceId, overallRank])
   @@index([eventId])
+}
+
+/// A runner's review of the race (an arrived runner only, one each), shown once approved
+model RaceReview {
+  id             String       @id @default(uuid())
+  eventId        String
+  participantId  String       @unique
+  /// 1 to 5 stars
+  rating         Int
+  comment        String       @db.Text
+  status         ReviewStatus @default(PENDING)
+  /// Reason given to the runner when the organizer refuses it
+  moderationNote String?
+  moderatedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, status])
 }

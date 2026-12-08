@@ -6,10 +6,11 @@ import { CustomerModule } from '../customer/customer.module';
 import { QrcodeModule } from '../qrcode/qrcode.module';
 import { StorageModule } from '../storage/storage.module';
 import {
-  RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController, PublicRaceSearchController, OrganizerResultsController, PublicResultsController,
+  RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController, PublicRaceSearchController, OrganizerResultsController, PublicResultsController, RunnerReviewsController, OrganizerReviewsController, PublicReviewsController,
 } from './races.controller';
 import { BibPickupService } from './bib-pickup.service';
 import { PublicResultsService, RaceResultsService } from './race-results.service';
+import { RaceReviewsService } from './race-reviews.service';
 import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { PrivateFilesService } from './private-files';
@@ -21,8 +22,8 @@ import { RACE_QUEUE } from './race-queue';
 
 @Module({
   imports: [PrismaModule, PaymentModule, CustomerModule, QrcodeModule, StorageModule, BullModule.registerQueue({ name: RACE_QUEUE })],
-  controllers: [RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController, PublicRaceSearchController, OrganizerResultsController, PublicResultsController],
-  providers: [BibPickupService, RaceResultsService, PublicResultsService, RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
+  controllers: [RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController, PublicRaceSearchController, OrganizerResultsController, PublicResultsController, RunnerReviewsController, OrganizerReviewsController, PublicReviewsController],
+  providers: [BibPickupService, RaceResultsService, PublicResultsService, RaceReviewsService, RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
   exports: [RacesService],
 })
 export class RacesModule {}

@@ -136,6 +136,11 @@ export const racesApi = {
   },
   resultsSettings: async (eventId: string, s: { ageCategories?: AgeCategory[]; rankByNetTime?: boolean; published?: boolean }) =>
     unwrap<ResultsPage>(await apiClient.put(`/events/${eventId}/race/results/settings`, s)),
+  reviews: async (eventId: string, status?: string) =>
+    unwrap<{ counts: Record<'PENDING' | 'APPROVED' | 'REJECTED', number>; reviews: OrganizerReview[] }>(
+      await apiClient.get(`/events/${eventId}/race/reviews`, { params: status ? { status } : {} })),
+  moderateReview: async (eventId: string, id: string, decision: 'APPROVED' | 'REJECTED', note?: string) =>
+    unwrap(await apiClient.patch(`/events/${eventId}/race/reviews/${id}`, { decision, note })),
   clearResults: async (eventId: string, raceId?: string) =>
     unwrap<{ deleted: number }>(await apiClient.delete(`/events/${eventId}/race/results`, { params: raceId ? { raceId } : {} })),
 };
@@ -154,6 +159,10 @@ export interface ResultsPage {
   settings: { ageCategories: AgeCategory[]; rankByNetTime: boolean; publishedAt: string | null };
   races: { id: string; name: string; finished: number; dnf: number; dns: number; dsq: number }[];
   results: ResultRow[];
+}
+export interface OrganizerReview {
+  id: string; rating: number; comment: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; note: string | null; updatedAt: string;
+  runner: string; bib: number | null; race: string;
 }
 export interface ImportReport { imported: number; rejected: number; errors: { line: number; bib: string; message: string }[] }
 
