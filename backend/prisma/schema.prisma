@@ -509,6 +509,8 @@ model RaceSettings {
   pickupPlace         String?
   pickupHours         String?
   pickupMapUrl        String?
+  /// When ZAYA scheduled the J-7 and J-1 messages to the runners (once: a deleted one stays deleted)
+  remindersSetAt      DateTime?
   updatedAt           DateTime  @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -962,23 +964,25 @@ model EmailUnsubscribe {
 }
 
 model CampaignRecipient {
-  id         String               @id @default(uuid())
-  campaignId String
-  campaign   NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  email      String?
-  phone      String?
-  firstName  String
-  lastName   String
-  ticketId   String?
-  status     RecipientStatus      @default(PENDING)
-  sentAt     DateTime?
-  error      String?
+  id            String               @id @default(uuid())
+  campaignId    String
+  campaign      NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  email         String?
+  phone         String?
+  firstName     String
+  lastName      String
+  ticketId      String?
+  /// A race's runner (race events): checked still confirmed before each send
+  participantId String?
+  status        RecipientStatus      @default(PENDING)
+  sentAt        DateTime?
+  error         String?
   /// Imported by the organizer (not from their tickets): capped per day until they prove valid
-  imported   Boolean              @default(false)
+  imported      Boolean              @default(false)
   /// What the mail provider reported afterwards: bounce, soft bounce, spam, unsubscribe
-  feedback   String?
-  feedbackAt DateTime?
-  createdAt  DateTime             @default(now())
+  feedback      String?
+  feedbackAt    DateTime?
+  createdAt     DateTime             @default(now())
 
   @@index([email])
 }

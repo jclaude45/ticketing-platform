@@ -2,13 +2,14 @@ import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenEx
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationChannel, CampaignStatus, CampaignType, RecipientStatus, Role } from '@prisma/client';
+import { NotificationChannel, CampaignStatus, CampaignType, EventStatus, EventType, ParticipantStatus, RecipientStatus, Role } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { randomUUID } from 'crypto';
 import { Twilio } from 'twilio';
 import { CreateCampaignDto, UpdateCampaignDto, ScheduleCampaignDto } from './dto/create-campaign.dto';
 import { CreateTemplateDto, UpdateTemplateDto } from './dto/create-template.dto';
-import { DEFAULT_TEMPLATES } from './default-templates';
+import { DEFAULT_TEMPLATES, RACE_REMINDERS, keepIfFilled } from './default-templates';
+import { zonedToUtc } from '../common/time-zone';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { esc } from '../common/email/layout';
 import { unsubscribeLinks } from './unsubscribe';
@@ -33,6 +34,21 @@ const FREE_RECIPIENTS_PER_DAY = 300;
  */
 const isQuotaError = (err: any) =>
   err?.quota === true || /sending limit|quota|rate limit|too many (messages|emails|requests)|limit exceeded/i.test(String(err?.message ?? err));
+
+/** A send stopped by the provider's daily quota: a race's reminders go on this much later */
+const QUOTA_RETRY_MS = 60 * 60 * 1000;
+
+/** The J-7 and J-1 messages of a race event (to its runners) */
+const isRunnersReminder = (c: { type: CampaignType; event: { type: EventType } }) =>
+  c.event.type === EventType.RACE && (c.type === CampaignType.REMINDER_7D || c.type === CampaignType.REMINDER_1D);
+
+/** `days` before the event's day, at 8:00 where it takes place */
+export function reminderTime(start: Date, timeZone: string, days: number): Date {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(start);
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return zonedToUtc(`${d.toISOString().slice(0, 10)}T08:00`, timeZone);
+}
 
 /** Imported addresses reachable per 24 hours: to start, and at most */
 const IMPORTED_DAILY_START = 200;
@@ -330,6 +346,7 @@ export class CommunicationService {
       const sms = campaign.channel === NotificationChannel.SMS;
       throw new BadRequestException(
         campaign.listId ? (sms ? 'Aucun membre de la liste n’a de numéro de téléphone valide.' : 'La liste de diffusion est vide.')
+          : campaign.event.type === EventType.RACE ? 'Aucun coureur confirmé à joindre pour cette course.'
           : sms ? 'Aucun participant avec un numéro de téléphone valide pour cet événement.'
           : 'Aucun participant avec une adresse e-mail pour cet événement.',
       );
@@ -397,14 +414,14 @@ export class CommunicationService {
     const [event, user] = await Promise.all([
       this.prisma.event.findUniqueOrThrow({
         where: { id: dto.eventId },
-        select: { name: true, startDate: true, timeZone: true, venue: true, city: true, bannerUrl: true },
+        select: { name: true, startDate: true, timeZone: true, venue: true, city: true, bannerUrl: true, type: true },
       }),
       this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, firstName: true, lastName: true } }),
     ]);
     const to = dto.to?.trim() || user.email;
     const { body, subject } = this.render(
       { channel: NotificationChannel.EMAIL, subject: dto.subject, body: dto.body, event },
-      { firstName: user.firstName, lastName: user.lastName, ticketId: 'TEST-0000' },
+      { firstName: user.firstName, lastName: user.lastName, ticketId: 'TEST-0000', vars: event.type === EventType.RACE ? await this.sampleRunnerVars(dto.eventId, event) : undefined },
     );
     try {
       await this.sendEmail(to, `[TEST] ${subject || event.name}`, body);
@@ -413,6 +430,23 @@ export class CommunicationService {
       throw new BadRequestException('Le mail test n’a pas pu partir. Réessayez dans un instant.');
     }
     return { to };
+  }
+
+  /** A test of a race's message: its first race and pickup, with an example bib */
+  private async sampleRunnerVars(eventId: string, event: { startDate: Date; timeZone: string }) {
+    const race = await this.prisma.race.findFirst({ where: { eventId }, orderBy: { position: 'asc' }, select: { name: true, startAt: true } });
+    const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
+    const settings = await this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true } });
+    return {
+      raceName: race?.name ?? 'Votre épreuve',
+      raceStart: (race?.startAt ?? event.startDate).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: event.timeZone }),
+      bibNumber: '1234',
+      pickupPlace: settings?.pickupPlace ?? '',
+      pickupHours: settings?.pickupHours || 'voir la page de la course',
+      pickupMapUrl: settings?.pickupMapUrl ?? '',
+      raceUrl: `${site}/courses/${eventId}`,
+      runnerUrl: `${site}/courses/mes-inscriptions`,
+    };
   }
 
   // ─── EVENT OVERVIEW ───────────────────────────────────────────
@@ -441,59 +475,77 @@ export class CommunicationService {
     await this.assertEventAccess(eventId, userId, role);
     const event = await this.prisma.event.findUnique({ where: { id: eventId } });
     if (!event) throw new NotFoundException('Événement introuvable');
-
-    const existing = await this.prisma.notificationCampaign.findMany({
-      where: {
-        eventId,
-        type: { in: [CampaignType.REMINDER_7D, CampaignType.REMINDER_1D] },
-      },
-    });
-
-    const created: string[] = [];
-
-    if (!existing.find(c => c.type === CampaignType.REMINDER_7D)) {
-      const send7 = new Date(event.startDate);
-      send7.setDate(send7.getDate() - 7);
-      send7.setHours(8, 0, 0, 0);
-      const tpl7 = DEFAULT_TEMPLATES.find(t => t.name === 'Rappel J-7');
-      await this.prisma.notificationCampaign.create({
-        data: {
-          name: `Rappel J-7 — ${event.name}`,
-          eventId,
-          channel: NotificationChannel.EMAIL,
-          type: CampaignType.REMINDER_7D,
-          subject: tpl7?.subject ?? `{{eventName}} — Dans 7 jours, votre billet vous attend`,
-          body: tpl7?.body ?? '',
-          scheduledAt: send7,
-          status: CampaignStatus.SCHEDULED,
-          createdById: userId,
-        },
-      });
-      created.push('REMINDER_7D');
-    }
-
-    if (!existing.find(c => c.type === CampaignType.REMINDER_1D)) {
-      const send1 = new Date(event.startDate);
-      send1.setDate(send1.getDate() - 1);
-      send1.setHours(8, 0, 0, 0);
-      const tpl1 = DEFAULT_TEMPLATES.find(t => t.name === 'Rappel J-1');
-      await this.prisma.notificationCampaign.create({
-        data: {
-          name: `Rappel J-1 — ${event.name}`,
-          eventId,
-          channel: NotificationChannel.EMAIL,
-          type: CampaignType.REMINDER_1D,
-          subject: tpl1?.subject ?? `{{eventName}} — Votre billet pour demain`,
-          body: tpl1?.body ?? '',
-          scheduledAt: send1,
-          status: CampaignStatus.SCHEDULED,
-          createdById: userId,
-        },
-      });
-      created.push('REMINDER_1D');
-    }
-
+    const created = await this.createReminders(event, userId);
     return { created, message: created.length ? `${created.length} rappel(s) programmé(s)` : 'Rappels déjà configurés' };
+  }
+
+  /**
+   * The J-7 and J-1 reminders an event lacks, at 8:00 where it takes place. A race event's go
+   * to its confirmed runners, with their race, bib and the bib pickup. Ones whose time is past
+   * are not made.
+   */
+  private async createReminders(
+    event: { id: string; name: string; startDate: Date; timeZone: string; type: EventType },
+    createdById: string,
+  ): Promise<CampaignType[]> {
+    const existing = await this.prisma.notificationCampaign.findMany({
+      where: { eventId: event.id, type: { in: [CampaignType.REMINDER_7D, CampaignType.REMINDER_1D] } },
+      select: { type: true },
+    });
+    const race = event.type === EventType.RACE;
+    const created: CampaignType[] = [];
+    for (const [type, days] of [[CampaignType.REMINDER_7D, 7], [CampaignType.REMINDER_1D, 1]] as const) {
+      if (existing.some(c => c.type === type)) continue;
+      const scheduledAt = reminderTime(event.startDate, event.timeZone, days);
+      if (race && scheduledAt <= new Date()) continue;
+      const tpl = race ? RACE_REMINDERS[type] : DEFAULT_TEMPLATES.find(t => t.name === (days === 7 ? 'Rappel J-7' : 'Rappel J-1'));
+      await this.prisma.notificationCampaign.create({
+        data: {
+          name: `${race ? tpl!.name : `Rappel J-${days}`} — ${event.name}`,
+          eventId: event.id,
+          channel: NotificationChannel.EMAIL,
+          type,
+          subject: tpl?.subject ?? (days === 7 ? `{{eventName}} — Dans 7 jours, votre billet vous attend` : `{{eventName}} — Votre billet pour demain`),
+          body: tpl?.body ?? '',
+          scheduledAt,
+          status: CampaignStatus.SCHEDULED,
+          createdById,
+        },
+      });
+      created.push(type);
+    }
+    return created;
+  }
+
+  /**
+   * Race events: their J-7 and J-1 messages are scheduled by ZAYA once the event is published
+   * and has races, without the organizer asking (once: one they delete is not made again).
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async ensureRaceReminders() {
+    const events = await this.prisma.event.findMany({
+      where: {
+        type: EventType.RACE,
+        status: EventStatus.PUBLISHED,
+        startDate: { gt: new Date() },
+        races: { some: {} },
+        OR: [{ raceSettings: null }, { raceSettings: { remindersSetAt: null } }],
+      },
+      select: { id: true, name: true, startDate: true, timeZone: true, type: true, organizerId: true },
+    });
+    for (const event of events) {
+      try {
+        const created = await this.createReminders(event, event.organizerId);
+        await this.prisma.raceSettings.upsert({
+          where: { eventId: event.id },
+          create: { eventId: event.id, remindersSetAt: new Date() },
+          update: { remindersSetAt: new Date() },
+        });
+        if (created.length) this.logger.log(`Messages coureurs programmés pour ${event.id} : ${created.join(', ')}`);
+      } catch (err) {
+        this.logger.error(`Messages coureurs de ${event.id} : ${err.message}`);
+      }
+    }
   }
 
   // ─── CRON: every 5 minutes ────────────────────────────────────
@@ -537,8 +589,15 @@ export class CommunicationService {
   // ─── PRIVATE HELPERS ──────────────────────────────────────────
 
   /** Plan limits of a send: communication allowed, and the free plan's caps */
-  private async assertSendAllowed(campaign: { id: string; eventId: string; channel: NotificationChannel; event: { organizerId: string } }, recipients: { status: RecipientStatus; imported: boolean }[]) {
+  private async assertSendAllowed(campaign: { id: string; eventId: string; channel: NotificationChannel; type: CampaignType; event: { organizerId: string; type: EventType } }, recipients: { status: RecipientStatus; imported: boolean }[]) {
     const organizerId = campaign.event.organizerId;
+    // A race's J-7 and J-1 messages are part of the registrations, whatever the plan: only the
+    // sender's standing can hold them (and the provider's quota, which spreads them)
+    if (isRunnersReminder(campaign)) {
+      const problem = await this.reputationProblem(organizerId);
+      if (problem) throw new ForbiddenException(problem);
+      return;
+    }
     const { plan } = await this.subscriptions.getEffectivePlan(organizerId);
     if (!plan.allowCommunication) throw new ForbiddenException('Votre forfait ne comprend pas les campagnes.');
     // Every SMS is paid from ZAYA's SMS credits
@@ -551,7 +610,11 @@ export class CommunicationService {
 
     const SENT_STATUSES = [CampaignStatus.SENDING, CampaignStatus.SENT, CampaignStatus.PARTIALLY_SENT];
     const sentForEvent = await this.prisma.notificationCampaign.count({
-      where: { eventId: campaign.eventId, id: { not: campaign.id }, status: { in: SENT_STATUSES } },
+      where: {
+        eventId: campaign.eventId, id: { not: campaign.id }, status: { in: SENT_STATUSES },
+        // A race's automatic J-7 and J-1 messages are not the organizer's campaigns
+        ...(campaign.event.type === EventType.RACE && { type: { notIn: [CampaignType.REMINDER_7D, CampaignType.REMINDER_1D] } }),
+      },
     });
     if (sentForEvent >= FREE_CAMPAIGNS_PER_EVENT) {
       throw new ForbiddenException(`Le forfait gratuit permet ${FREE_CAMPAIGNS_PER_EVENT} campagnes par événement. Passez à un forfait payant pour en envoyer davantage.`);
@@ -582,7 +645,8 @@ export class CommunicationService {
   }
 
   /** The campaign's list, or every ticket holder of its event; fixed at the first send */
-  private async buildRecipients(campaign: { id: string; eventId: string; listId: string | null; channel: NotificationChannel; event: { organizerId: string } }) {
+  private async buildRecipients(campaign: { id: string; eventId: string; listId: string | null; channel: NotificationChannel; event: { organizerId: string; type: EventType } }) {
+    if (!campaign.listId && campaign.event.type === EventType.RACE) return this.runnerRecipients(campaign);
     const campaignId = campaign.id;
     const eventId = campaign.eventId;
     // Check if recipients already created
@@ -647,6 +711,75 @@ export class CommunicationService {
   }
 
   /**
+   * A race event's audience: its confirmed runners, and them only. Brought up to date before
+   * every send (a resumed or spread one too): a runner confirmed since is added, one cancelled,
+   * transferred or deferred since is left out. Each runner gets their own message (their bib),
+   * even when two share an address; those who unsubscribed or whose address bounced do not.
+   */
+  private async runnerRecipients(campaign: { id: string; eventId: string; channel: NotificationChannel; event: { organizerId: string } }) {
+    const campaignId = campaign.id;
+    const sms = campaign.channel === NotificationChannel.SMS;
+    const [runners, existing] = await Promise.all([
+      this.prisma.participant.findMany({
+        where: { eventId: campaign.eventId, status: ParticipantStatus.CONFIRMED },
+        select: { id: true, email: true, phone: true, firstName: true, lastName: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.campaignRecipient.findMany({ where: { campaignId }, select: { id: true, participantId: true, status: true } }),
+    ]);
+    const confirmed = new Set(runners.map(r => r.id));
+    const gone = existing.filter(r => r.status !== RecipientStatus.SENT && !(r.participantId && confirmed.has(r.participantId)));
+    // Out of the audience (not a failed send): the message is not written to them
+    if (gone.length) await this.prisma.campaignRecipient.deleteMany({ where: { id: { in: gone.map(r => r.id) } } });
+
+    const known = new Set(existing.filter(r => !gone.includes(r)).map(r => r.participantId));
+    const fresh = runners.filter(r => !known.has(r.id));
+    if (fresh.length) {
+      const unsubscribed = new Set((await this.prisma.emailUnsubscribe.findMany({
+        where: { organizerId: campaign.event.organizerId }, select: { email: true },
+      })).map(u => u.email));
+      const suppressed = await this.suppressedAmong(fresh.map(r => r.email));
+      const out = (email: string) => unsubscribed.has(email.trim().toLowerCase()) || (!sms && suppressed.has(email.trim().toLowerCase()));
+      const reachable = fresh.filter(r => !out(r.email) && (sms ? !!toInternationalPhone(r.phone) : !!r.email.trim()));
+      if (reachable.length) {
+        await this.prisma.campaignRecipient.createMany({
+          data: reachable.map(r => ({
+            campaignId, participantId: r.id, email: r.email.trim(), phone: r.phone, firstName: r.firstName, lastName: r.lastName,
+          })),
+        });
+      }
+    }
+    return this.prisma.campaignRecipient.findMany({
+      where: { campaignId, participantId: { in: [...confirmed] } },
+    });
+  }
+
+  /** What a runner's message says of their race: race, start, bib, and the bib pickup */
+  private async runnerVars(eventId: string, timeZone: string, participantIds: string[]) {
+    const [runners, settings] = await Promise.all([
+      this.prisma.participant.findMany({
+        where: { id: { in: participantIds } },
+        select: { id: true, bibNumber: true, race: { select: { name: true, startAt: true } } },
+      }),
+      this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true } }),
+    ]);
+    const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
+    const common = {
+      pickupPlace: settings?.pickupPlace ?? '',
+      pickupHours: settings?.pickupHours || 'voir la page de la course',
+      pickupMapUrl: settings?.pickupMapUrl ?? '',
+      raceUrl: `${site}/courses/${eventId}`,
+      runnerUrl: `${site}/courses/mes-inscriptions`,
+    };
+    return new Map(runners.map(r => [r.id, {
+      ...common,
+      raceName: r.race.name,
+      raceStart: r.race.startAt.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone }),
+      bibNumber: r.bibNumber === null ? '' : String(r.bibNumber),
+    }]));
+  }
+
+  /**
    * Sends to everyone not reached yet, a few at a time (one by one, 500 e-mails took 9 minutes).
    * The totals are saved as it goes: the dashboard shows the progress, and a send cut short
    * (restart, deploy) is picked up again by the cron from where it stopped.
@@ -691,13 +824,21 @@ export class CommunicationService {
     }
     queue = [...queue.filter(r => !r.imported), ...todayImported];
 
+    const runnerIds = queue.map(r => r.participantId).filter(Boolean);
+    if (runnerIds.length) {
+      const vars = await this.runnerVars(campaign.eventId, campaign.event.timeZone, runnerIds);
+      queue = queue.map(r => (r.participantId ? { ...r, vars: vars.get(r.participantId) } : r));
+    }
+
     let done = 0;
     // The mail provider's quota is reached, or too many bounces and complaints come back:
     // every next message would be refused too, or hurt the sender's standing
     let quota: string | null = null;
+    let providerQuota = false;
     const worker = async () => {
       for (let r = queue.shift(); r && !quota; r = queue.shift()) {
         quota = await this.sendToRecipient(campaign, r);
+        if (quota) providerQuota = true;
         if (++done % 20 === 0) {
           await this.saveProgress(campaign.id);
           quota ??= await this.reputationProblem(organizerId);
@@ -708,6 +849,21 @@ export class CommunicationService {
 
     const { sent, failed, pending } = await this.saveProgress(campaign.id);
     if (quota) this.logger.error(`Campagne ${campaign.id} arrêtée, limite d'envoi atteinte : ${quota}`);
+
+    // The provider's daily quota is reached: a race's J-7 or J-1 message goes on by itself an
+    // hour later, to those not reached yet, until the race starts (no « Reprendre » needed)
+    const retryAt = new Date(Date.now() + QUOTA_RETRY_MS);
+    const until = campaign.type === CampaignType.REMINDER_7D
+      ? reminderTime(new Date(campaign.event.startDate), campaign.event.timeZone, 1)
+      : new Date(campaign.event.startDate);
+    if (providerQuota && pending > 0 && isRunnersReminder(campaign) && retryAt < until) {
+      await this.prisma.notificationCampaign.update({
+        where: { id: campaign.id },
+        data: { status: CampaignStatus.SCHEDULED, scheduledAt: retryAt },
+      });
+      this.logger.warn(`Campagne ${campaign.id} : ${pending} coureur(s) restant(s), suite de l'envoi à ${retryAt.toISOString()}`);
+      return;
+    }
     // Those not reached stay pending: "Reprendre l'envoi" sends to them later
     const finalStatus =
       failed === 0 && pending === 0 ? CampaignStatus.SENT :
@@ -829,7 +985,7 @@ export class CommunicationService {
   /** The message one recipient gets: variables filled in, the poster row dropped when there is none */
   private render(
     campaign: { channel: NotificationChannel; subject?: string | null; body: string; event: { name: string; startDate: Date; timeZone: string; venue: string; city: string; bannerUrl: string | null } },
-    recipient: { firstName?: string | null; lastName?: string | null; ticketId?: string | null },
+    recipient: { firstName?: string | null; lastName?: string | null; ticketId?: string | null; vars?: Record<string, string> },
     unsubscribeUrl?: string,
   ) {
     const startDate = new Date(campaign.event.startDate);
@@ -850,11 +1006,12 @@ export class CommunicationService {
       ticketSerial: recipient.ticketId || '',
       bannerUrl: resolvedBanner,
       unsubscribeUrl: unsubscribeUrl || '#',
+      ...recipient.vars,
     };
 
     // Designs copied from the predefined templates before the link existed: their footer
     // still asked to reply to unsubscribe; it now carries the link itself
-    const design = campaign.body.replace(OLD_UNSUBSCRIBE_LINE, UNSUBSCRIBE_LINE);
+    const design = keepIfFilled(campaign.body.replace(OLD_UNSUBSCRIBE_LINE, UNSUBSCRIBE_LINE), vars);
     // No poster: drop its row rather than show a broken image
     const source = vars.bannerUrl ? design : design.replace(/<tr>\s*<td[^>]*>\s*<img src="\{\{bannerUrl\}\}"[\s\S]*?<\/td>\s*<\/tr>/g, '');
     // Values typed by buyers and organizers go into HTML: escaped, never markup

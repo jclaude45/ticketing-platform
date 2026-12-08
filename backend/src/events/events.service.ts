@@ -278,6 +278,18 @@ export class EventsService implements OnApplicationBootstrap {
       },
     });
 
+    // New start: the J-7 and J-1 reminders not sent yet move with it
+    const shift = dto.startDate ? new Date(dto.startDate).getTime() - event.startDate.getTime() : 0;
+    if (shift) {
+      const reminders = await this.prisma.notificationCampaign.findMany({
+        where: { eventId: id, status: 'SCHEDULED', type: { in: ['REMINDER_7D', 'REMINDER_1D'] }, scheduledAt: { not: null } },
+        select: { id: true, scheduledAt: true },
+      });
+      for (const r of reminders) {
+        await this.prisma.notificationCampaign.update({ where: { id: r.id }, data: { scheduledAt: new Date(r.scheduledAt!.getTime() + shift) } });
+      }
+    }
+
     // New capacity or dates: the invitation seats beyond the tariffs follow
     if (dto.totalCapacity || dto.startDate || dto.endDate || dto.timeZone !== undefined) {
       await syncCapacityPool(this.prisma, id);
