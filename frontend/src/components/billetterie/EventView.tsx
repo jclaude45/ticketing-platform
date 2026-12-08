@@ -14,6 +14,7 @@ import { StoreButtons } from '@/components/site/StoreButtons';
 import { EVENT_TYPE_LABELS } from '@/components/site/site-config';
 import { capitalize, formatEventDayTime, fromPriceLabel } from '@/components/site/format';
 import { DEFAULT_TIME_ZONE, utcOffsetLabel, zoneCity } from '@/lib/timezone';
+import { RaceSection } from '@/components/courses/RaceSection';
 
 export interface PublicEvent {
   id: string;
@@ -158,6 +159,8 @@ export function EventView({ id, initialEvent }: { id: string; initialEvent?: Pub
   const organizerName = `${event.organizer.firstName} ${event.organizer.lastName}`.trim();
   const mapsQuery = [event.venue, event.address, event.city, event.country].filter(Boolean).join(', ');
   const hasProducts = (catalog?.products.length ?? 0) > 0;
+  // A running race: its races and their conditions instead of the ticket box
+  const isRace = event.type === 'RACE';
 
   return (
     <>
@@ -203,6 +206,8 @@ export function EventView({ id, initialEvent }: { id: string; initialEvent?: Pub
               <span className="flex items-center gap-2"><Tag className="h-7 w-7 -scale-x-100" strokeWidth={1.4} />{EVENT_TYPE_LABELS[event.type ?? 'OTHER'] ?? 'Événement'}</span>
               <span className="flex items-center gap-2"><MapPin className="h-7 w-7" strokeWidth={1.4} />{event.venue}</span>
             </div>
+
+            {isRace && <RaceSection eventId={event.id} timeZone={event.timeZone} ended={ended} />}
 
             {/* Price box */}
             {event.ticketTemplates.length > 0 && (
@@ -257,8 +262,8 @@ export function EventView({ id, initialEvent }: { id: string; initialEvent?: Pub
               </section>
             )}
 
-            {/* Refunds (CGU, section 5) */}
-            <section className="mt-14 lg:mt-[150px]">
+            {/* Refunds (CGU, section 5); a race shows its own conditions above */}
+            {!isRace && <section className="mt-14 lg:mt-[150px]">
               <div className="flex items-start gap-5">
                 <CircleDollarSign className="h-9 w-9 flex-shrink-0" strokeWidth={1.4} />
                 <p className="t-lead">
@@ -268,7 +273,7 @@ export function EventView({ id, initialEvent }: { id: string; initialEvent?: Pub
                   <Link href="/cgu" className="mt-2 block text-[15px] text-[#707070] underline underline-offset-4">Conditions de remboursement</Link>
                 </p>
               </div>
-            </section>
+            </section>}
 
             {/* Organizer */}
             {organizerName && (
