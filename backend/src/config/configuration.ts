@@ -58,7 +58,7 @@ export default () => ({
   crypto: {
     privateKeyEncryptionKey: process.env.PRIVATE_KEY_ENCRYPTION_KEY,
   },
-  /** SMS gateway (sms.elongocrea.com); without a key, SMS go through Twilio if it is set */
+  /** SMS: Twilio when its account is set (below), else this gateway (sms.elongocrea.com) */
   sms: {
     url: process.env.ELONGO_SMS_URL || 'https://sms.elongocrea.com',
     key: process.env.ELONGO_SMS_KEY || '',
@@ -68,7 +68,11 @@ export default () => ({
     accountSid: process.env.TWILIO_ACCOUNT_SID || '',
     authToken: process.env.TWILIO_AUTH_TOKEN || '',
     phoneNumber: process.env.TWILIO_PHONE_NUMBER || '',
-    whatsappFrom: process.env.TWILIO_WHATSAPP_FROM || 'whatsapp:+14155238886',
+    /** SMS sender: a Messaging Service (MG…), else this « From » (alphanumeric name, ZAYA by default) */
+    messagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID || '',
+    smsFrom: process.env.TWILIO_SMS_FROM || 'ZAYA',
+    /** An approved WhatsApp sender (whatsapp:+…); empty = no WhatsApp (never Twilio's test sandbox) */
+    whatsappFrom: process.env.TWILIO_WHATSAPP_FROM || '',
   },
   APP_BASE_URL: process.env.APP_BASE_URL || '',
   accreditation: {

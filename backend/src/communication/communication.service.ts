@@ -107,7 +107,7 @@ export class CommunicationService {
     if (sid && token) {
       this.twilioClient = new Twilio(sid, token);
       this.twilioFrom = config.get<string>('twilio.phoneNumber') || '';
-      this.twilioWhatsAppFrom = config.get<string>('twilio.whatsappFrom') || 'whatsapp:+14155238886';
+      this.twilioWhatsAppFrom = config.get<string>('twilio.whatsappFrom') || '';
     }
   }
 

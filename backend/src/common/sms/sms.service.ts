@@ -14,9 +14,11 @@ export class SmsUnavailableError extends Error {
 }
 
 /**
- * SMS through Elongo SMS (sms.elongocrea.com). The application key of the client area is
- * exchanged for a token (valid until revoked), kept in memory and renewed on a 401.
- * Without ELONGO_SMS_KEY it is off (`enabled` false).
+ * SMS through Twilio when its account is set (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN), from a
+ * Messaging Service or an alphanumeric sender (« ZAYA »: the one Twilio advises for the DRC,
+ * where Airtel drops numeric senders). Otherwise through Elongo SMS (sms.elongocrea.com): its
+ * application key is exchanged for a token, kept in memory and renewed on a 401. With neither,
+ * SMS are off (`enabled` false).
  */
 @Injectable()
 export class SmsService {
@@ -24,6 +26,23 @@ export class SmsService {
   private token: Promise<string> | null = null;
 
   constructor(private readonly config: ConfigService) {}
+
+  private get twilio() {
+    const sid = this.config.get<string>('twilio.accountSid') || '';
+    const token = this.config.get<string>('twilio.authToken') || '';
+    if (!sid || !token) return null;
+    return {
+      sid,
+      token,
+      messagingServiceSid: this.config.get<string>('twilio.messagingServiceSid') || '',
+      from: this.config.get<string>('twilio.smsFrom') || 'ZAYA',
+    };
+  }
+
+  /** Which gateway sends: Twilio first, Elongo otherwise */
+  get provider(): 'twilio' | 'elongo' | null {
+    return this.twilio ? 'twilio' : this.key ? 'elongo' : null;
+  }
 
   private get key() {
     return this.config.get<string>('sms.key') || '';
@@ -34,7 +53,7 @@ export class SmsService {
   }
 
   get enabled() {
-    return !!this.key;
+    return this.provider !== null;
   }
 
   /**
@@ -48,6 +67,8 @@ export class SmsService {
     const text = message.trim();
     if (!text) throw new Error('Message vide');
     if (text.length > SMS_MAX_LENGTH) throw new Error(`Message trop long pour un SMS (${text.length} caractères, ${SMS_MAX_LENGTH} au plus)`);
+    const twilio = this.twilio;
+    if (twilio) return this.sendTwilio(twilio, phone, text);
 
     const sender = this.config.get<string>('sms.sender');
     const body = {
@@ -74,6 +95,40 @@ export class SmsService {
     if (type === 'opt_out') throw new Error('Ce numéro s’est désinscrit des SMS marketing');
     const detail = res.body?.errors ? Object.values(res.body.errors).flat().join(' ') : res.body?.message;
     throw new Error(`SMS refusé (${res.status})${detail ? ` : ${String(detail).slice(0, 300)}` : ''}`);
+  }
+
+  /**
+   * Twilio's Messages API. A refusal for every message (credentials, balance, sending limits)
+   * stops a campaign as SmsUnavailableError; one for this number only is an Error in French.
+   */
+  private async sendTwilio(t: NonNullable<SmsService['twilio']>, to: string, body: string) {
+    const form = new URLSearchParams({ To: to, Body: body });
+    if (t.messagingServiceSid) form.set('MessagingServiceSid', t.messagingServiceSid);
+    else form.set('From', t.from);
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(t.sid)}/Messages.json`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${t.sid}:${t.token}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.ok) return;
+    const err: any = await res.json().catch(() => null);
+    const code = Number(err?.code);
+    this.logger.error(`SMS refusé par Twilio (${res.status}${code ? ` ${code}` : ''}) : ${err?.message ?? ''}`);
+    // Whole account: wrong credentials, suspended, no balance, too many requests
+    if (res.status === 401 || res.status === 403 || res.status === 429 || [20003, 20005, 20429, 30002].includes(code)) {
+      throw new SmsUnavailableError(res.status === 429 || code === 20429
+        ? 'Trop d’envois SMS en même temps : réessayez dans quelques minutes'
+        : 'Envoi de SMS impossible pour le moment (compte Twilio à vérifier) : l’envoi reprendra plus tard');
+    }
+    if (code === 21610) throw new Error('Ce numéro a refusé les SMS (STOP)');
+    if (code === 21408) throw new Error('SMS vers ce pays non autorisés sur le compte Twilio (autorisations géographiques)');
+    if (code === 21211 || code === 21614) throw new Error('Numéro de téléphone invalide ou qui ne reçoit pas de SMS');
+    throw new Error(`SMS refusé (${code || res.status})${err?.message ? ` : ${String(err.message).slice(0, 300)}` : ''}`);
   }
 
   /** The access token, logging in once for every caller waiting on it */

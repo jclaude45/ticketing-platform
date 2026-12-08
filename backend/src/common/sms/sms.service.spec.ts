@@ -84,3 +84,49 @@ describe('toInternationalPhone', () => {
 
   it.each(['', null, 'abc', '0612345678', '+12'])('%s → null', (raw) => expect(toInternationalPhone(raw as any)).toBeNull());
 });
+
+describe('SmsService (Twilio)', () => {
+  let fetchMock: jest.Mock;
+  const service = (over: Record<string, string> = {}) =>
+    new SmsService({
+      get: (k: string) => ({
+        'sms.key': 'elongo-key', 'twilio.accountSid': 'AC123', 'twilio.authToken': 'secret', 'twilio.smsFrom': 'ZAYA', ...over,
+      } as any)[k],
+    } as ConfigService);
+
+  beforeEach(() => {
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as any;
+  });
+
+  it('replaces Elongo once its account is set, Elongo staying the fallback without it', () => {
+    expect(service().provider).toBe('twilio');
+    expect(service({ 'twilio.authToken': '' }).provider).toBe('elongo');
+    expect(service({ 'twilio.authToken': '', 'sms.key': '' }).enabled).toBe(false);
+  });
+
+  it('sends from the alphanumeric sender, or the Messaging Service, with basic auth', async () => {
+    fetchMock.mockResolvedValue(reply(201, { sid: 'SM1', status: 'queued' }));
+    await service().send('0812345678', ' Votre code : 123456 ');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.twilio.com/2010-04-01/Accounts/AC123/Messages.json');
+    expect(init.headers.Authorization).toBe(`Basic ${Buffer.from('AC123:secret').toString('base64')}`);
+    expect(Object.fromEntries(new URLSearchParams(init.body))).toEqual({ To: '+243812345678', Body: 'Votre code : 123456', From: 'ZAYA' });
+
+    await service({ 'twilio.messagingServiceSid': 'MG9' }).send('+33612345678', 'Salut');
+    expect(Object.fromEntries(new URLSearchParams(fetchMock.mock.calls[1][1].body))).toEqual({ To: '+33612345678', Body: 'Salut', MessagingServiceSid: 'MG9' });
+    // Elongo is not called
+    expect(fetchMock.mock.calls.every(([u]) => String(u).startsWith('https://api.twilio.com/'))).toBe(true);
+  });
+
+  it('pauses a campaign when the account refuses everything, fails one number otherwise', async () => {
+    fetchMock.mockResolvedValueOnce(reply(401, { code: 20003, message: 'Authenticate' }));
+    await expect(service().send('0812345678', 'x')).rejects.toBeInstanceOf(SmsUnavailableError);
+    fetchMock.mockResolvedValueOnce(reply(429, { code: 20429, message: 'Too Many Requests' }));
+    await expect(service().send('0812345678', 'x')).rejects.toBeInstanceOf(SmsUnavailableError);
+    fetchMock.mockResolvedValueOnce(reply(400, { code: 21408, message: 'Permission to send an SMS has not been enabled for the region' }));
+    await expect(service().send('0812345678', 'x')).rejects.toThrow(/autorisations géographiques/);
+    fetchMock.mockResolvedValueOnce(reply(400, { code: 21610, message: 'unsubscribed' }));
+    await expect(service().send('0812345678', 'x')).rejects.toThrow(/STOP/);
+  });
+});
