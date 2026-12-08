@@ -21,6 +21,8 @@ const EVENT_FIELDS = {
   address: true,
   city: true,
   bannerUrl: true,
+  // RACE: the app offers the bib pickup desk
+  type: true,
 } as const;
 
 @Injectable()

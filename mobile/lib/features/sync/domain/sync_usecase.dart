@@ -1,5 +1,6 @@
 import '../../scanner/domain/entities/scan_sync_report.dart';
 import '../data/sync_repository_impl.dart';
+import '../../bibs/data/bib_pickup.dart';
 
 class SyncUsecase {
   final SyncRepositoryImpl repository;
@@ -18,5 +19,8 @@ class SyncResult {
   /// The ticket lists were brought up to date
   final bool packsRefreshed;
 
-  const SyncResult({required this.scans, required this.pending, this.packsRefreshed = false});
+  /// Bib hand-overs made without network and sent this time
+  final BibSyncReport bibs;
+
+  const SyncResult({required this.scans, required this.pending, this.packsRefreshed = false, this.bibs = const BibSyncReport()});
 }

@@ -24,6 +24,12 @@ class ApiEndpoints {
       '/controller-space/events/$eventId/merch/$orderId/hand-over';
 
   // Tickets / Validation
+  // Bib pickup desk of a race
+  static String bibsPack(String eventId) => '/controller-space/events/$eventId/bibs';
+  static String bibLookup(String eventId) => '/controller-space/events/$eventId/bibs/lookup';
+  static String bibHandOver(String eventId, String participantId) => '/controller-space/events/$eventId/bibs/$participantId/hand-over';
+  static String bibSync(String eventId) => '/controller-space/events/$eventId/bibs/sync';
+
   static String validateTicket(String eventId) =>
       '/validation/events/$eventId/scan';
 

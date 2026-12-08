@@ -35,6 +35,9 @@ class EventEntity {
     this.extraData,
   });
 
+  /// A running race (« Course »): the app offers the bib pickup desk
+  bool get isRace => extraData?['type'] == 'RACE';
+
   double get checkInPercentage =>
       capacity > 0 ? (checkedIn / capacity).clamp(0.0, 1.0) : 0;
 

@@ -180,3 +180,23 @@ export class ReviewCertificateDto {
   @ApiPropertyOptional({ description: 'Required to refuse: the runner reads it' })
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
+
+// ─── Bib pickup desk (ZCONTRÔLE) ──────────────────────────────────────────────
+
+export class BibLookupDto {
+  @ApiProperty({ description: 'Content of the runner\'s pickup QR' }) @IsString() @MaxLength(500) qrContent: string;
+}
+
+export class OfflineHandOverDto {
+  @ApiProperty() @IsString() @MaxLength(60) participantId: string;
+  @ApiProperty({ description: 'When the bib was handed over, by the phone\'s clock' }) @IsDateString() handedAt: string;
+}
+
+export class BibSyncDto {
+  @ApiProperty({ type: [OfflineHandOverDto] })
+  @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => OfflineHandOverDto)
+  handovers: OfflineHandOverDto[];
+
+  @ApiPropertyOptional({ description: 'The phone\'s clock when sending: corrects the hand-over times' })
+  @IsOptional() @IsDateString() deviceNow?: string;
+}

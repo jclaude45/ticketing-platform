@@ -26,6 +26,7 @@ import '../../features/scanner/domain/usecases/sync_offline_scans.dart';
 import '../../features/accreditation/data/sources/accreditation_remote_source.dart';
 import '../../features/guests/data/guests_repository.dart';
 import '../../features/merch/data/merch_pickup.dart';
+import '../../features/bibs/data/bib_pickup.dart';
 import '../../features/sync/data/sync_repository_impl.dart';
 import '../../features/sync/domain/sync_usecase.dart';
 
@@ -112,6 +113,9 @@ Future<void> configureDependencies() async {
 
   // Shop pickup at the stand
   getIt.registerLazySingleton<MerchRepository>(() => MerchRepository(dioClient: getIt<DioClient>()));
+  getIt.registerLazySingleton<BibRepository>(
+    () => BibRepository(dioClient: getIt<DioClient>(), db: getIt<LocalDatabase>(), networkInfo: getIt<NetworkInfo>()),
+  );
   getIt.registerLazySingleton<GuestsRepository>(
     () => GuestsRepository(db: getIt<LocalDatabase>(), dioClient: getIt<DioClient>()),
   );
@@ -122,6 +126,7 @@ Future<void> configureDependencies() async {
       scannerRepository: getIt<ScannerRepository>(),
       eventsRepository: getIt<EventsRepository>(),
       networkInfo: getIt<NetworkInfo>(),
+      bibRepository: getIt<BibRepository>(),
     ),
   );
   getIt.registerLazySingleton<SyncUsecase>(

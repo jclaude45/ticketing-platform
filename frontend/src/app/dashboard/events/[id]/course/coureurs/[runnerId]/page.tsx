@@ -33,11 +33,12 @@ function historyLine(h: RunnerDetail['history'][number], currency: string): stri
     case 'deferred': return 'Inscription reportée, place libérée';
     case 'refunded': return d.amount ? `Remboursé : ${money(d.amount, d.currency ?? currency)}` : 'Remboursé avec sa commande';
     case 'cancelled': return 'Inscription annulée par l\'organisateur';
+    case 'bib_picked_up': return `Dossard n° ${d.bibNumber} remis au retrait`;
     default: return h.action;
   }
 }
 
-const ACTOR: Record<string, string> = { customer: 'coureur', organizer: 'organisateur', system: 'ZAYA' };
+const ACTOR: Record<string, string> = { customer: 'coureur', organizer: 'organisateur', controller: 'contrôleur', system: 'ZAYA' };
 
 export default function RunnerPage() {
   const { id: eventId, runnerId } = useParams<{ id: string; runnerId: string }>();

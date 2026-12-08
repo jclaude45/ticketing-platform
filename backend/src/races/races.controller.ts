@@ -16,9 +16,11 @@ import { RegistrationsService } from './registrations.service';
 import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { MAX_RUNNER_FILE } from './private-files';
+import { BibPickupService } from './bib-pickup.service';
+import { ControllerAccess } from '../common/decorators/controller-access.decorator';
 import { CustomerGuard } from '../customer/customer.guard';
 import {
-  AcceptTransferDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RaceRegisterDto, ReplaceTiersDto, ReviewCertificateDto,
+  AcceptTransferDto, BibLookupDto, BibSyncDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RaceRegisterDto, ReplaceTiersDto, ReviewCertificateDto,
   StartTransferDto, UpdateRaceDto, UpdateRunnerDto,
 } from './dto/race.dto';
 
@@ -261,5 +263,43 @@ export class OrganizerRunnersController {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(f.buffer);
+  }
+}
+
+/** Controller (ZCONTRÔLE): the bib pickup desk of a « Course » they are assigned to. */
+@ApiTags('Controller space')
+@ApiBearerAuth('JWT-auth')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@ControllerAccess()
+@Roles(Role.CONTROLLER)
+@Controller('controller-space/events/:eventId/bibs')
+export class BibPickupController {
+  constructor(private readonly desk: BibPickupService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Confirmed runners of the race, for the desk without network' })
+  pack(@Param('eventId') eventId: string, @CurrentUser('id') controllerId: string) {
+    return this.desk.pack(controllerId, eventId);
+  }
+
+  @Post('lookup')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'The runner of a pickup QR, and whether the bib may be handed over' })
+  lookup(@Param('eventId') eventId: string, @CurrentUser('id') controllerId: string, @Body() dto: BibLookupDto) {
+    return this.desk.lookup(controllerId, eventId, dto.qrContent);
+  }
+
+  @Post('sync')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Hand-overs made without network' })
+  sync(@Param('eventId') eventId: string, @CurrentUser('id') controllerId: string, @Body() dto: BibSyncDto) {
+    return this.desk.sync(controllerId, eventId, dto.handovers, dto.deviceNow);
+  }
+
+  @Post(':participantId/hand-over')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '« Remis »: the bib is handed over (once)' })
+  handOver(@Param('eventId') eventId: string, @Param('participantId') participantId: string, @CurrentUser('id') controllerId: string) {
+    return this.desk.handOver(controllerId, eventId, participantId);
   }
 }

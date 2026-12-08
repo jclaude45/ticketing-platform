@@ -5,8 +5,9 @@ import { PaymentModule } from '../payment/payment.module';
 import { CustomerModule } from '../customer/customer.module';
 import { QrcodeModule } from '../qrcode/qrcode.module';
 import {
-  RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController,
+  RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController,
 } from './races.controller';
+import { BibPickupService } from './bib-pickup.service';
 import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { PrivateFilesService } from './private-files';
@@ -18,8 +19,8 @@ import { RACE_QUEUE } from './race-queue';
 
 @Module({
   imports: [PrismaModule, PaymentModule, CustomerModule, QrcodeModule, BullModule.registerQueue({ name: RACE_QUEUE })],
-  controllers: [RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController],
-  providers: [RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
+  controllers: [RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController],
+  providers: [BibPickupService, RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
   exports: [RacesService],
 })
 export class RacesModule {}

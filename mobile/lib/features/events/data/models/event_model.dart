@@ -52,10 +52,11 @@ class EventModel extends EventEntity {
       gate: json['gate'] as String?,
       syncedAt: null,
       createdAt: createdAtRaw != null ? DateTime.parse(createdAtRaw) : DateTime.now(),
-      // The controller's own counters, shown on the event screen
+      // The controller's own counters, shown on the event screen; RACE: the bib pickup desk
       extraData: stats == null
-          ? null
+          ? (json['type'] is String ? {'type': json['type']} : null)
           : {
+              if (json['type'] is String) 'type': json['type'],
               'myScans': stats['myScans'] as int? ?? 0,
               'myValidScans': stats['myValidScans'] as int? ?? 0,
               // Tickets that can enter (valid + used); absent from older servers

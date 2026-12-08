@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-export type Actor = { type: 'customer' | 'organizer' | 'system'; id?: string | null };
+export type Actor = { type: 'customer' | 'organizer' | 'controller' | 'system'; id?: string | null };
 
 /** One line of a runner's history (shown to the organizer on the runner's record) */
 export function addHistory(

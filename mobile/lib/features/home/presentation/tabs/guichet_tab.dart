@@ -4,17 +4,22 @@ import '../../../../core/constants/colors.dart';
 import '../../../../core/di/injection_container.dart';
 import '../../../../shared/widgets/zc_widgets.dart';
 import '../../../merch/data/merch_pickup.dart';
+import '../../../bibs/data/bib_pickup.dart';
 import '../../../merch/presentation/merch_pickup_screen.dart';
 import '../../../scanner/presentation/screens/scanner_screen.dart';
 
-/// Stand: hand over the shop orders paid online (QR of the order or its code).
+/// Stand: hand over the shop orders paid online (QR of the order or its code), and on a race
+/// the runners' bibs (their pickup QR).
 class GuichetTab extends StatefulWidget {
   final String eventId;
+
+  /// A running race: the bib pickup desk comes first
+  final bool isRace;
 
   /// The tab is on screen: its drawing plays each time it is opened
   final bool active;
 
-  const GuichetTab({super.key, required this.eventId, this.active = true});
+  const GuichetTab({super.key, required this.eventId, this.active = true, this.isRace = false});
 
   @override
   State<GuichetTab> createState() => _GuichetTabState();
@@ -22,6 +27,39 @@ class GuichetTab extends StatefulWidget {
 
 class _GuichetTabState extends State<GuichetTab> {
   bool _busy = false;
+  bool _downloading = false;
+  int? _runnersOnPhone;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isRace) _countRunners();
+  }
+
+  @override
+  void didUpdateWidget(covariant GuichetTab old) {
+    super.didUpdateWidget(old);
+    if (widget.isRace && (!old.isRace || (widget.active && !old.active))) _countRunners();
+  }
+
+  Future<void> _countRunners() async {
+    final repo = getIt<BibRepository>();
+    final n = await repo.hasPack(widget.eventId) ? await repo.runnersOnPhone(widget.eventId) : null;
+    if (mounted) setState(() => _runnersOnPhone = n);
+  }
+
+  /// The race's runners on the phone, for the desk without network
+  Future<void> _downloadRunners() async {
+    setState(() => _downloading = true);
+    try {
+      await getIt<BibRepository>().downloadPack(widget.eventId);
+      await _countRunners();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
 
   Future<void> _typeCode() async {
     final controller = TextEditingController();
@@ -69,10 +107,42 @@ class _GuichetTabState extends State<GuichetTab> {
           const SizedBox(height: 40),
           ZcAnimatedIllustration('colis_localisation', height: 156, active: widget.active),
           const SizedBox(height: 44),
+          if (widget.isRace) ...[
+            Text('Retrait des dossards', textAlign: TextAlign.center, style: zcText(ZcSize.h1, weight: ZcWeight.bold, height: 1.2)),
+            const SizedBox(height: 14),
+            Text(
+              'Scannez le QR de retrait du coureur : nom, épreuve, dossard, t-shirt et certificat s\'affichent, puis « Remis ».',
+              textAlign: TextAlign.center,
+              style: zcText(ZcSize.body, color: AppColors.grey, height: 1.5),
+            ),
+            const SizedBox(height: 28),
+            SizedBox(
+              width: double.infinity,
+              child: ZcButton(
+                label: 'Scanner un coureur',
+                onPressed: () => Navigator.pushNamed(context, '/scanner', arguments: ScannerArgs(widget.eventId, mode: ScanMode.bibs))
+                    .then((_) => _countRunners()),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _downloading ? null : _downloadRunners,
+              child: _downloading
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.ink))
+                  : Text(
+                      _runnersOnPhone == null
+                          ? 'Télécharger la liste pour travailler sans réseau'
+                          : '$_runnersOnPhone coureur(s) sur le téléphone · mettre à jour',
+                      textAlign: TextAlign.center,
+                      style: zcText(ZcSize.body, weight: ZcWeight.medium),
+                    ),
+            ),
+            const SizedBox(height: 40),
+          ],
           Text(
             'Retrait boutique',
             textAlign: TextAlign.center,
-            style: zcText(ZcSize.h1, weight: ZcWeight.bold, height: 1.2),
+            style: zcText(widget.isRace ? ZcSize.h3 : ZcSize.h1, weight: ZcWeight.bold, height: 1.2),
           ),
           const SizedBox(height: 14),
           Text(
