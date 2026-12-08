@@ -1,0 +1,281 @@
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Customer, EventType, ParticipantStatus, Prisma } from '@prisma/client';
+import type { Queue } from 'bullmq';
+import * as crypto from 'crypto';
+import * as nodemailer from 'nodemailer';
+import { PrismaService } from '../prisma/prisma.service';
+import { PaymentService } from '../payment/payment.service';
+import { QrcodeService } from '../qrcode/qrcode.service';
+import { ticketFeeSplit, roundMoney } from '../billing/pricing';
+import { normalizeDrcPhone } from '../common/phone';
+import { flexPayReference } from '../common/flexpay-reference';
+import { assertMailDomain } from '../common/email/mail-domain';
+import { details, emailLayout, emailText, esc, note, p } from '../common/email/layout';
+import { countTaken, FormField } from '../invitations/guest-form';
+import { activeTier } from './race-rules';
+import { confirmRunners, takeRacePlaces } from './race-orders';
+import { bibQrContent } from './race-qr';
+import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
+import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
+import { RegisterDto } from './dto/race.dto';
+
+/** Runners still holding a place or registered: the ones a duplicate is checked against */
+const ACTIVE = [ParticipantStatus.PENDING_PAYMENT, ParticipantStatus.CONFIRMED];
+
+/**
+ * Registration to a « Course »: an account signed in by SMS registers one or several runners
+ * (a family, a club) on one or several races, in one order. Places are taken with the order;
+ * a free order is confirmed at once, a paid one when FlexPay confirms the payment (within
+ * 15 minutes, or its places go back on sale). Each runner then gets a bib and a pickup QR.
+ */
+@Injectable()
+export class RegistrationsService {
+  private readonly logger = new Logger(RegistrationsService.name);
+  private readonly mailer: nodemailer.Transporter | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly payments: PaymentService,
+    private readonly qrcode: QrcodeService,
+    private readonly config: ConfigService,
+    @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly queue?: Queue,
+  ) {
+    const host = this.config.get<string>('email.host');
+    const user = this.config.get<string>('email.user');
+    if (host && user) {
+      this.mailer = nodemailer.createTransport({
+        host,
+        port: this.config.get<number>('email.port') ?? 587,
+        secure: this.config.get<boolean>('email.secure') ?? false,
+        auth: { user, pass: this.config.get<string>('email.password') },
+      });
+    }
+  }
+
+  async register(customer: Customer, eventId: string, dto: RegisterDto) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true },
+    });
+    if (!event || event.type !== EventType.RACE || event.status !== 'PUBLISHED') {
+      throw new NotFoundException('Cette course n\'est pas ouverte aux inscriptions');
+    }
+    const [settings, races] = await Promise.all([
+      this.prisma.raceSettings.findUnique({ where: { eventId } }),
+      this.prisma.race.findMany({ where: { eventId }, include: { priceTiers: true } }),
+    ]);
+    const fields = (settings?.customFields as unknown as FormField[]) ?? [];
+    const limited = fields.some((f) => f.type === 'CHOICE' && f.options?.some((o) => o.limit));
+    const others = await this.prisma.participant.findMany({
+      where: { eventId, status: { in: ACTIVE } },
+      select: { id: true, raceId: true, firstName: true, lastName: true, birthDate: true, customValues: limited },
+    });
+    const taken = countTaken(fields, others.map((o) => ({ ticketId: o.id, answers: o.customValues })));
+    const known = new Set(others.map(runnerKey));
+
+    // Each runner: an open race (a tier today, not started), a valid record, not twice
+    const now = new Date();
+    const lines: { runner: CleanRunner; race: (typeof races)[number]; price: number; tierLabel: string }[] = [];
+    dto.runners.forEach((input, i) => {
+      const who = dto.runners.length > 1 ? `Coureur ${i + 1}` : 'Coureur';
+      const race = races.find((r) => r.id === input.raceId);
+      if (!race) throw new NotFoundException(`${who} : épreuve introuvable`);
+      const tier = race.startAt > now ? activeTier(race.priceTiers.map((t) => ({ ...t, amount: Number(t.amount) })), now) : null;
+      if (!tier) throw new BadRequestException(`Les inscriptions à « ${race.name} » ne sont pas ouvertes`);
+      const runner = cleanRunner(input, who, race, {
+        timeZone: event.timeZone, tshirtSizes: settings?.tshirtSizes ?? [], fields, taken,
+      });
+      const key = runnerKey(runner);
+      if (known.has(key)) {
+        throw new ConflictException(`${runner.firstName} ${runner.lastName} est déjà inscrit(e) sur « ${race.name} »`);
+      }
+      known.add(key);
+      // Limited choices taken by this order's earlier runners count too
+      for (const [fieldId, optionId] of Object.entries(runner.customValues)) {
+        if (taken[fieldId] && typeof optionId === 'string') taken[fieldId][optionId] = (taken[fieldId][optionId] ?? 0) + 1;
+      }
+      lines.push({ runner, race, price: tier.amount, tierLabel: tier.label });
+    });
+
+    const free = lines.filter((l) => l.price === 0).length;
+    const maxFree = settings?.maxFreePerOrder ?? 10;
+    if (free > maxFree) {
+      throw new BadRequestException(`${maxFree} inscription${maxFree > 1 ? 's' : ''} gratuite${maxFree > 1 ? 's' : ''} au plus par commande`);
+    }
+    await Promise.all([...new Set(lines.map((l) => l.runner.email))].map((e) => assertMailDomain(e)));
+
+    const perRace = new Map<string, { name: string; count: number }>();
+    for (const l of lines) perRace.set(l.race.id, { name: l.race.name, count: (perRace.get(l.race.id)?.count ?? 0) + 1 });
+    const rows = (orderRef: string, paymentId: string | null) => lines.map((l) => ({
+      id: crypto.randomUUID(),
+      raceId: l.race.id,
+      eventId,
+      customerId: customer.id,
+      paymentId,
+      orderRef,
+      ...l.runner,
+      customValues: l.runner.customValues as Prisma.InputJsonValue,
+      rulesAcceptedAt: now,
+      price: new Prisma.Decimal(l.price),
+      tierLabel: l.tierLabel,
+    }));
+
+    const split = ticketFeeSplit(lines.map((l) => ({ price: l.price, quantity: 1 })), event.feePayer, event.currency);
+
+    // Free races only: places taken and runners confirmed with their bibs, in one transaction
+    if (split.buyerPays === 0) {
+      const orderRef = flexPayReference('ZAYA-');
+      const created = rows(orderRef, null);
+      await this.prisma.$transaction(async (tx) => {
+        await takeRacePlaces(tx, perRace);
+        await tx.participant.createMany({ data: created });
+        await confirmRunners(tx, created.map((r) => ({ id: r.id, raceId: r.raceId })));
+      });
+      await this.queueConfirmation(created.map((r) => r.id));
+      return { status: 'CONFIRMED', orderRef, runners: await this.summary(created.map((r) => r.id)) };
+    }
+
+    if (dto.paymentMethod !== 'mobile_money' && dto.paymentMethod !== 'card') {
+      throw new BadRequestException('Choisissez le moyen de paiement : mobile money ou carte');
+    }
+    const payerPhone = dto.payerPhone ? normalizeDrcPhone(dto.payerPhone) : null;
+    if (dto.payerPhone && !payerPhone) throw new BadRequestException('Numéro mobile money invalide : utilisez 081…, 089…, 099… ou +243…');
+    const first = lines[0].runner;
+    const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ').trim() || `${first.firstName} ${first.lastName}`;
+
+    const started = await this.payments.initiateRaceOrder({
+      eventId,
+      eventName: event.name,
+      holder: { name, email: customer.email ?? first.email, phone: customer.phone },
+      payerPhone: payerPhone ?? undefined,
+      paymentMethod: dto.paymentMethod,
+      amount: split.buyerPays,
+      ticketAmount: split.listed,
+      feeAmount: split.fee,
+      feePayer: event.feePayer,
+      netAmount: roundMoney(split.organizerGets, event.currency),
+      currency: event.currency,
+      createRunners: async (tx, payment) => {
+        await takeRacePlaces(tx, perRace);
+        await tx.participant.createMany({ data: rows(payment.reference, payment.id) });
+      },
+    });
+    return { ...started, status: 'PENDING', holdMinutes: HOLD_MINUTES, amount: split.buyerPays, currency: event.currency };
+  }
+
+  /**
+   * « Mes inscriptions »: the runners the account registered and those registered with its
+   * number, with their bib and pickup QR once confirmed
+   */
+  async mine(customer: Customer) {
+    const runners = await this.prisma.participant.findMany({
+      where: { OR: [{ customerId: customer.id }, { phone: customer.phone }], status: { not: ParticipantStatus.CANCELLED } },
+      include: {
+        race: { select: { name: true, distanceKm: true, startAt: true } },
+        payment: { select: { reference: true, status: true } },
+      },
+      orderBy: [{ race: { startAt: 'desc' } }, { lastName: 'asc' }],
+    });
+    const events = await this.prisma.event.findMany({
+      where: { id: { in: [...new Set(runners.map((r) => r.eventId))] } },
+      select: { id: true, name: true, venue: true, city: true, timeZone: true, bannerUrl: true, raceSettings: { select: { certificateRequired: true } } },
+    });
+    return runners.map((r) => {
+      const e = events.find((x) => x.id === r.eventId)!;
+      return {
+        id: r.id,
+        orderRef: r.orderRef,
+        status: r.status,
+        firstName: r.firstName,
+        lastName: r.lastName,
+        bibNumber: r.bibNumber,
+        tshirtSize: r.tshirtSize,
+        checkedInAt: r.checkedInAt,
+        race: { id: r.raceId, name: r.race.name, distanceKm: Number(r.race.distanceKm), startAt: r.race.startAt },
+        event: { id: e.id, name: e.name, venue: e.venue, city: e.city, timeZone: e.timeZone, bannerUrl: e.bannerUrl },
+        certificateRequired: e.raceSettings?.certificateRequired ?? false,
+        payment: r.payment ? { reference: r.payment.reference, status: r.payment.status } : null,
+        // The pickup QR, once the place is the runner's
+        qr: r.status === ParticipantStatus.CONFIRMED ? bibQrContent(r.id) : null,
+        registeredByMe: r.customerId === customer.id,
+      };
+    });
+  }
+
+  // ─── Confirmation ───────────────────────────────────────────────────────────
+
+  private async queueConfirmation(participantIds: string[]) {
+    if (!this.queue) return this.sendConfirmations(participantIds);
+    await this.queue.add(RaceJob.CONFIRMATION, { participantIds } satisfies ConfirmationJob, {
+      attempts: 3, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: true, removeOnFail: 100,
+    }).catch((err) => this.logger.error(`Cannot queue a race confirmation: ${err.message}`));
+  }
+
+  private summary(ids: string[]) {
+    return this.prisma.participant.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, firstName: true, lastName: true, bibNumber: true, status: true, race: { select: { name: true } } },
+      orderBy: { bibNumber: 'asc' },
+    });
+  }
+
+  /** Each confirmed runner gets their bib number and pickup QR by e-mail */
+  async sendConfirmations(participantIds: string[]) {
+    const runners = await this.prisma.participant.findMany({
+      where: { id: { in: participantIds }, status: ParticipantStatus.CONFIRMED },
+      include: { race: { select: { name: true, distanceKm: true, startAt: true } } },
+    });
+    if (!runners.length || !this.mailer) return;
+    const event = await this.prisma.event.findUniqueOrThrow({
+      where: { id: runners[0].eventId },
+      select: { name: true, venue: true, city: true, timeZone: true, raceSettings: { select: { certificateRequired: true, certificateDeadline: true } } },
+    });
+    const site = this.config.get<string>('frontend.publicUrl') || 'https://zaya.live';
+    const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('fr-FR', { timeZone: event.timeZone, ...o });
+
+    for (const r of runners) {
+      const start = fmt(r.race.startAt, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const qr = await this.qrcode.generateQRCodeBuffer(bibQrContent(r.id), 360);
+      const certificate = event.raceSettings?.certificateRequired;
+      const deadline = event.raceSettings?.certificateDeadline;
+      try {
+        await this.mailer.sendMail({
+          from: this.config.get<string>('email.from'),
+          to: r.email,
+          subject: `Dossard n° ${r.bibNumber} — ${event.name}`,
+          html: emailLayout({
+            preheader: `${r.race.name} : votre inscription est confirmée.`,
+            eyebrow: 'Inscription confirmée',
+            title: `Bonjour ${r.firstName}`,
+            body:
+              p(`Votre inscription à <strong>${esc(event.name)}</strong> est confirmée.`) +
+              details([
+                ['Épreuve', esc(r.race.name)],
+                ['Dossard', `n° ${r.bibNumber}`],
+                ['Départ', esc(start)],
+                ['Lieu', esc([event.venue, event.city].filter(Boolean).join(', '))],
+                ...(r.tshirtSize ? [['T-shirt', esc(r.tshirtSize)] as [string, string]] : []),
+              ]) +
+              p('Présentez ce QR code au retrait de votre dossard :') +
+              `<p style="margin:0 0 20px;text-align:center;"><img src="cid:bib-qr" width="220" height="220" alt="QR de retrait" style="display:inline-block;border:0;"/></p>` +
+              (certificate
+                ? p(`Un certificat médical est exigé : déposez-le dans « Mes inscriptions »${deadline ? ` avant le ${esc(fmt(deadline, { day: 'numeric', month: 'long', year: 'numeric' }))}` : ''}. Sans certificat validé, le dossard ne peut pas être remis.`)
+                : '') +
+              note(`Retrouvez votre inscription et ce QR code dans « Mes inscriptions » sur ${esc(site.replace(/^https?:\/\//, ''))} ou dans l'application ZAYA.`),
+            reason: 'Vous recevez cet e-mail parce que vous êtes inscrit(e) à cette course sur ZAYA.',
+          }),
+          text: emailText('Inscription confirmée', [
+            `Bonjour ${r.firstName},`,
+            `Votre inscription à ${event.name} est confirmée : ${r.race.name}, dossard n° ${r.bibNumber}, départ ${start}.`,
+            'Présentez le QR code joint au retrait de votre dossard.',
+            ...(certificate ? ['Un certificat médical est exigé : déposez-le dans « Mes inscriptions ».'] : []),
+          ]),
+          attachments: [{ filename: `dossard-${r.bibNumber}.png`, content: qr, cid: 'bib-qr', contentType: 'image/png' }],
+        });
+      } catch (err) {
+        this.logger.warn(`Race confirmation to runner ${r.id} failed: ${(err as Error).message}`);
+      }
+    }
+  }
+}

@@ -105,3 +105,36 @@ export class RaceSettingsDto {
   @ApiPropertyOptional({ example: 10 })
   @IsOptional() @IsInt() @Min(1) @Max(500) maxFreePerOrder?: number;
 }
+
+// ─── Runner: registration ─────────────────────────────────────────────────────
+
+export class RunnerDto {
+  @ApiProperty() @IsString() @IsNotEmpty() raceId: string;
+  @ApiProperty({ example: 'Grâce' }) @IsString() @MaxLength(60) firstName: string;
+  @ApiProperty({ example: 'Mbuyi' }) @IsString() @MaxLength(60) lastName: string;
+  @ApiProperty({ example: '1994-05-21' }) @IsString() @MaxLength(10) birthDate: string;
+  @ApiProperty({ enum: ['F', 'M'] }) @IsString() @MaxLength(1) sex: string;
+  @ApiProperty({ example: 'CD', description: 'ISO 3166 code' }) @IsString() @MaxLength(2) nationality: string;
+  @ApiProperty() @IsString() @MaxLength(120) email: string;
+  @ApiProperty({ example: '0891234567' }) @IsString() @MaxLength(30) phone: string;
+  @ApiProperty() @IsString() @MaxLength(100) emergencyName: string;
+  @ApiProperty() @IsString() @MaxLength(30) emergencyPhone: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(10) tshirtSize?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) club?: string;
+  @ApiPropertyOptional({ description: 'Answers to the organizer questions, by question id' })
+  @IsOptional() answers?: Record<string, unknown>;
+  @ApiProperty() @IsBoolean() rulesAccepted: boolean;
+}
+
+export class RegisterDto {
+  @ApiProperty({ type: [RunnerDto] })
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
+  @ValidateNested({ each: true }) @Type(() => RunnerDto)
+  runners: RunnerDto[];
+
+  @ApiPropertyOptional({ enum: ['mobile_money', 'card'], description: 'Required when something is to pay' })
+  @IsOptional() @IsString() paymentMethod?: 'mobile_money' | 'card';
+
+  @ApiPropertyOptional({ description: 'Mobile money number that pays; the account\'s number when left out' })
+  @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
+}

@@ -1,0 +1,106 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { RegistrationsService } from './registrations.service';
+import { ageOn, parseDay } from './runner-form';
+
+jest.mock('../common/email/mail-domain', () => ({ assertMailDomain: jest.fn() }));
+
+const NOW = new Date('2027-02-10T10:00:00Z');
+const tier = (amount: number) => ({ label: amount ? 'Normal' : 'Gratuit', amount: new Prisma.Decimal(amount), startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-06-13T05:00:00Z') });
+const races = [
+  { id: 'marathon', name: 'Marathon', minAge: 18, startAt: new Date('2027-06-13T05:00:00Z'), priceTiers: [tier(40)] },
+  { id: 'kids', name: '1 km enfants', minAge: null, startAt: new Date('2027-06-13T08:00:00Z'), priceTiers: [tier(0)] },
+];
+const customer: any = { id: 'cust', phone: '243810000001', firstName: 'Paul', lastName: 'Kasa', email: null };
+
+const runner = (over: any = {}) => ({
+  raceId: 'marathon', firstName: 'Grâce', lastName: 'Mbuyi', birthDate: '1994-05-21', sex: 'F', nationality: 'cd',
+  email: 'grace@example.com', phone: '0891234567', emergencyName: 'Paul', emergencyPhone: '+33 6 12 34 56 78',
+  tshirtSize: 'm', rulesAccepted: true, ...over,
+});
+
+function setup(opts: { others?: any[]; maxFree?: number } = {}) {
+  const prisma: any = {
+    event: { findUnique: jest.fn().mockResolvedValue({ id: 'ev', name: 'Marathon de Kinshasa', type: 'RACE', status: 'PUBLISHED', timeZone: 'Africa/Kinshasa', currency: 'USD', feePayer: 'BUYER' }) },
+    raceSettings: { findUnique: jest.fn().mockResolvedValue({ tshirtSizes: ['S', 'M', 'L'], customFields: [], maxFreePerOrder: opts.maxFree ?? 10 }) },
+    race: { findMany: jest.fn().mockResolvedValue(races), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    participant: {
+      findMany: jest.fn().mockResolvedValue(opts.others ?? []),
+      createMany: jest.fn(),
+    },
+    $queryRaw: jest.fn().mockResolvedValue([{ bibStart: 1, bibEnd: 999, name: 'x' }]),
+  };
+  prisma.participant.update = jest.fn();
+  prisma.$transaction = jest.fn((fn: any) => fn(prisma));
+  const payments: any = { initiateRaceOrder: jest.fn().mockResolvedValue({ reference: 'ZAYA-1', status: 'pending_validation' }) };
+  const config: any = { get: () => undefined };
+  const service = new RegistrationsService(prisma, payments, {} as any, config, { add: jest.fn().mockResolvedValue({}) } as any);
+  return { service, prisma, payments };
+}
+
+beforeAll(() => jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] }));
+afterAll(() => jest.useRealTimers());
+
+describe('runner age', () => {
+  it('is counted on the race day, from the birth date', () => {
+    const born = parseDay('2009-06-13')!;
+    expect(ageOn(born, '2027-06-12')).toBe(17);
+    expect(ageOn(born, '2027-06-13')).toBe(18);
+    expect(parseDay('2027-02-30')).toBeNull();
+  });
+});
+
+describe('RegistrationsService.register', () => {
+  it('refuses a runner too young for the race', async () => {
+    const { service, payments } = setup();
+    await expect(service.register(customer, 'ev', { runners: [runner({ birthDate: '2010-01-01' })], paymentMethod: 'mobile_money' } as any))
+      .rejects.toThrow(/aura 17 ans le jour de la course : « Marathon » est ouverte à partir de 18 ans/);
+    expect(payments.initiateRaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('registers several runners on several races in one order and one payment (the free race included)', async () => {
+    const { service, prisma, payments } = setup();
+    const res = await service.register(customer, 'ev', {
+      runners: [runner(), runner({ firstName: 'Jean', sex: 'M', birthDate: '1990-03-01' }), runner({ raceId: 'kids', firstName: 'Léa', birthDate: '2019-04-02' })],
+      paymentMethod: 'mobile_money',
+    } as any);
+    expect(res).toMatchObject({ status: 'PENDING', holdMinutes: 15 });
+    const o = payments.initiateRaceOrder.mock.calls[0][0];
+    // Two paid runners at 40 $, ZAYA's 9 % added (the buyer pays it); the free runner adds nothing
+    expect(o).toMatchObject({ amount: 87.2, ticketAmount: 80, feeAmount: 7.2, netAmount: 80, holder: { name: 'Paul Kasa', email: 'grace@example.com' } });
+
+    await o.createRunners(prisma, { id: 'pay', reference: 'ZAYA-1' });
+    expect(prisma.race.updateMany.mock.calls.map((c: any) => [c[0].where.id, c[0].data.availableCount.decrement])).toEqual([['marathon', 2], ['kids', 1]]);
+    const rows = prisma.participant.createMany.mock.calls[0][0].data;
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({ paymentId: 'pay', orderRef: 'ZAYA-1', nationality: 'CD', phone: '243891234567', emergencyPhone: '+33612345678', tshirtSize: 'M', price: new Prisma.Decimal(40) });
+  });
+
+  it('confirms an order of free races at once, without payment', async () => {
+    const { service, prisma, payments } = setup();
+    prisma.participant.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([]);
+    const res = await service.register(customer, 'ev', { runners: [runner({ raceId: 'kids', birthDate: '2018-01-01' })] } as any);
+    expect(res.status).toBe('CONFIRMED');
+    expect(payments.initiateRaceOrder).not.toHaveBeenCalled();
+    expect(prisma.participant.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ bibNumber: 1, status: 'CONFIRMED' }) }));
+  });
+
+  it('limits the free registrations of one order', async () => {
+    const { service } = setup({ maxFree: 1 });
+    const kids = [runner({ raceId: 'kids', birthDate: '2018-01-01' }), runner({ raceId: 'kids', firstName: 'Léa', birthDate: '2019-01-01' })];
+    await expect(service.register(customer, 'ev', { runners: kids } as any)).rejects.toThrow(/1 inscription gratuite au plus par commande/);
+  });
+
+  it('refuses the same runner twice on a race, in the order or already registered', async () => {
+    await expect(setup().service.register(customer, 'ev', { runners: [runner(), runner({ firstName: 'GRACE' })], paymentMethod: 'card' } as any))
+      .rejects.toThrow(ConflictException);
+    const { service } = setup({ others: [{ id: 'p', raceId: 'marathon', firstName: 'Grace', lastName: 'MBUYI', birthDate: new Date('1994-05-21') }] });
+    await expect(service.register(customer, 'ev', { runners: [runner()], paymentMethod: 'card' } as any)).rejects.toThrow(/déjà inscrit/);
+  });
+
+  it('asks the t-shirt size from the list, the race rules accepted, and the payment method', async () => {
+    await expect(setup().service.register(customer, 'ev', { runners: [runner({ tshirtSize: 'XXL' })], paymentMethod: 'card' } as any)).rejects.toThrow(/taille de t-shirt/);
+    await expect(setup().service.register(customer, 'ev', { runners: [runner({ rulesAccepted: false })], paymentMethod: 'card' } as any)).rejects.toThrow(/règlement/);
+    await expect(setup().service.register(customer, 'ev', { runners: [runner()] } as any)).rejects.toThrow(BadRequestException);
+  });
+});
