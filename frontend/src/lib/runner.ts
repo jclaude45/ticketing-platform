@@ -69,6 +69,10 @@ export interface MyRegistration {
   payment: { reference: string; status: string } | null;
   qr: string | null;
   registeredByMe: boolean;
+  result: {
+    id: string; status: 'FINISHED' | 'DNF' | 'DNS' | 'DSQ'; sex: string; officialTime: string; netTime: string;
+    overallRank: number | null; sexRank: number | null; category: string | null; categoryRank: number | null;
+  } | null;
 }
 
 export type PayChoice = { paymentMethod?: 'mobile_money' | 'card'; payerPhone?: string };
@@ -160,6 +164,7 @@ export interface PublicRaces {
   rules: string | null; tshirtSizes: string[]; customFields: FormQuestion[]; maxFreePerOrder: number;
   included: string[]; labels: string[]; faq: { q: string; a: string }[]; gallery: string[]; videoUrl: string | null;
   pickup: { place: string | null; hours: string | null; mapUrl: string | null } | null;
+  resultsPublished?: boolean;
 }
 
 export interface TransferInfo {
@@ -192,7 +197,26 @@ export const publicRaceApi = {
   transfer: async (token: string) => unwrap<TransferInfo>(await client.get(`/public/race-transfers/${token}`)),
   waitlist: async (token: string) => unwrap<{ eventId: string; race: { id: string; name: string }; expiresAt: string }>(await client.get(`/public/race-waitlist/${token}`)),
   paymentStatus: async (reference: string) => unwrap<{ status: string }>(await client.get(`/public/payments/${reference}/status`)),
+  results: async (eventId: string, f: { raceId?: string; q?: string; page?: number }) =>
+    unwrap<PublicResults>(await client.get(`/public/events/${eventId}/results`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })),
 };
+
+/** The finisher's certificate (PDF), through the site's public proxy */
+export const certificateUrl = (eventId: string, resultId: string) => `/api/public/events/${eventId}/results/${resultId}/certificate.pdf`;
+
+export interface PublicResultRow {
+  id: string; bib: number | null; firstName: string; lastName: string; sex: string; club: string | null;
+  status: 'FINISHED' | 'DNF' | 'DNS' | 'DSQ'; officialTime: string; netTime: string;
+  overallRank: number | null; sexRank: number | null; category: string | null; categoryRank: number | null;
+}
+export interface PublicResults {
+  event: { id: string; name: string; startDate: string; city: string; timeZone: string };
+  rankByNetTime: boolean;
+  races: { id: string; name: string; distanceKm: number; finished: number; total: number }[];
+  raceId: string | null;
+  results: PublicResultRow[];
+  meta: { total: number; page: number; totalPages: number };
+}
 
 export const SURFACES: Record<PublicRace['surface'], string> = { ROAD: 'Route', TRAIL: 'Trail', MIXED: 'Mixte' };
 

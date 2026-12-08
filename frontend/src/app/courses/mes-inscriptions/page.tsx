@@ -9,7 +9,9 @@ import { money } from '@/components/billetterie/Shop';
 import { PhoneSignIn, useSignedIn } from '@/components/courses/PhoneSignIn';
 import { PaymentWait } from '@/components/courses/PaymentWait';
 import { field } from '@/components/courses/RunnerFields';
-import { raceTime, runnerApi, runnerError, type MyRegistration, type PaymentStart } from '@/lib/runner';
+import { certificateUrl, raceTime, runnerApi, runnerError, type MyRegistration, type PaymentStart } from '@/lib/runner';
+
+const ordinal = (n: number | null, sex: string) => (n === 1 ? (sex === 'F' ? '1re' : '1er') : `${n}e`);
 
 const STATUS: Record<MyRegistration['status'], string> = {
   CONFIRMED: 'Inscrit', PENDING_PAYMENT: 'Paiement en cours', TRANSFERRED: 'Dossard transmis', DEFERRED: 'Reporté',
@@ -82,6 +84,26 @@ function RegistrationCard({ r, onChange, onPay }: { r: MyRegistration; onChange:
             <button type="button" onClick={() => onPay({ status: 'PENDING', reference: r.payment!.reference })} className="ml-2 text-sm underline">Suivre le paiement</button>
           )}
           {r.checkedInAt && <p className="mt-2 text-sm text-[#555]">Dossard retiré le {day(r.checkedInAt, tz)}</p>}
+          {r.result && (
+            <div className="mt-4 rounded-[14px] bg-[#FFDD00] p-4">
+              {r.result.status === 'FINISHED' ? (
+                <>
+                  <p className="text-sm font-semibold uppercase tracking-wide">Arrivé · {r.result.officialTime || r.result.netTime}</p>
+                  <p className="mt-1 text-[15px]">
+                    {[
+                      `${ordinal(r.result.overallRank, r.result.sex)} au général`,
+                      r.result.sexRank && `${ordinal(r.result.sexRank, r.result.sex)} ${r.result.sex === 'F' ? 'femme' : 'homme'}`,
+                      r.result.categoryRank && `${ordinal(r.result.categoryRank, r.result.sex)} en ${r.result.category}`,
+                    ].filter(Boolean).join(' · ')}
+                  </p>
+                  <a href={certificateUrl(r.event.id, r.result.id)} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold underline underline-offset-4">Mon certificat de finisher (PDF)</a>
+                </>
+              ) : (
+                <p className="text-sm font-semibold">{{ DNF: 'Abandon', DNS: 'Non partant', DSQ: 'Disqualifié' }[r.result.status]}</p>
+              )}
+              <Link href={`/courses/${r.event.id}/resultats`} className="mt-1 block text-sm underline underline-offset-4">Tous les résultats</Link>
+            </div>
+          )}
         </div>
         {r.qr && r.bibNumber && (
           <div className="flex flex-col items-center sm:w-[200px]">
