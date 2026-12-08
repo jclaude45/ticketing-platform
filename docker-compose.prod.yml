@@ -118,6 +118,7 @@ services:
     volumes:
       - ./keys:/app/keys:ro
       - backend_uploads:/app/public/uploads
+      - backend_private:/app/private
       # Remove source volume mount in production
     deploy:
       resources:
@@ -287,6 +288,8 @@ volumes:
   redis_data:
     driver: local
   backend_uploads:
+    driver: local
+  backend_private:
     driver: local
   certbot_www:
     driver: local

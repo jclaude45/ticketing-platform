@@ -54,3 +54,5 @@ docker/data/
 
 # Files uploaded by users of a local backend (personal data)
 backend/public/uploads/
+# Runners' medical certificates and proofs (local development)
+backend/private/

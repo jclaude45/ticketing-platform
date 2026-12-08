@@ -15,6 +15,7 @@ import { details, emailLayout, emailText, esc, note, p } from '../common/email/l
 import { countTaken, FormField } from '../invitations/guest-form';
 import { activeTier } from './race-rules';
 import { confirmRunners, takeRacePlaces } from './race-orders';
+import { hashToken, takeWaitlistPlace } from './race-waitlist';
 import { bibQrContent } from './race-qr';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
@@ -105,9 +106,24 @@ export class RegistrationsService {
     }
     await Promise.all([...new Set(lines.map((l) => l.runner.email))].map((e) => assertMailDomain(e)));
 
+    // A waiting-list invitation: the first runner of its race takes the place held for it
+    let invited: { raceId: string; index: number } | null = null;
+    if (dto.waitlistToken) {
+      const entry = await this.prisma.raceWaitlistEntry.findUnique({ where: { inviteTokenHash: hashToken(dto.waitlistToken) }, select: { raceId: true } });
+      const index = entry ? lines.findIndex((l) => l.race.id === entry.raceId) : -1;
+      if (index < 0) throw new BadRequestException('Ce lien de liste d\'attente concerne une autre épreuve');
+      invited = { raceId: entry!.raceId, index };
+    }
     const perRace = new Map<string, { name: string; count: number }>();
-    for (const l of lines) perRace.set(l.race.id, { name: l.race.name, count: (perRace.get(l.race.id)?.count ?? 0) + 1 });
-    const rows = (orderRef: string, paymentId: string | null) => lines.map((l) => ({
+    lines.forEach((l, i) => {
+      if (invited && i === invited.index) return;
+      perRace.set(l.race.id, { name: l.race.name, count: (perRace.get(l.race.id)?.count ?? 0) + 1 });
+    });
+    const takePlaces = async (tx: Prisma.TransactionClient, created: { waitlistEntryId?: string | null }[]) => {
+      if (invited) created[invited.index].waitlistEntryId = await takeWaitlistPlace(tx, dto.waitlistToken!, customer.id, invited.raceId);
+      await takeRacePlaces(tx, perRace);
+    };
+    const rows = (orderRef: string, paymentId: string | null) => lines.map((l): Prisma.ParticipantCreateManyInput => ({
       id: crypto.randomUUID(),
       raceId: l.race.id,
       eventId,
@@ -128,7 +144,7 @@ export class RegistrationsService {
       const orderRef = flexPayReference('ZAYA-');
       const created = rows(orderRef, null);
       await this.prisma.$transaction(async (tx) => {
-        await takeRacePlaces(tx, perRace);
+        await takePlaces(tx, created);
         await tx.participant.createMany({ data: created });
         await confirmRunners(tx, created.map((r) => ({ id: r.id, raceId: r.raceId })));
       });
@@ -157,8 +173,9 @@ export class RegistrationsService {
       netAmount: roundMoney(split.organizerGets, event.currency),
       currency: event.currency,
       createRunners: async (tx, payment) => {
-        await takeRacePlaces(tx, perRace);
-        await tx.participant.createMany({ data: rows(payment.reference, payment.id) });
+        const created = rows(payment.reference, payment.id);
+        await takePlaces(tx, created);
+        await tx.participant.createMany({ data: created });
       },
     });
     return { ...started, status: 'PENDING', holdMinutes: HOLD_MINUTES, amount: split.buyerPays, currency: event.currency };

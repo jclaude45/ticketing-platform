@@ -571,6 +571,9 @@ export interface EventOrder {
   items: number;
   merchCode: string | null;
   refund: { status: 'REQUESTED' | 'PAID'; amount: number; requestedAt: string; paidAt: string | null; reference: string | null; reason: string | null } | null;
+  /** Race order: runners refunded one by one, and what they got back */
+  runnersRefunded?: number;
+  runnerRefundsAmount?: number;
 }
 
 export interface AdminRefund {

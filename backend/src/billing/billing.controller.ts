@@ -150,6 +150,18 @@ export class EventOrdersController {
   refund(@CurrentUser() user: any, @Param('eventId') eventId: string, @Param('paymentId') paymentId: string, @Body() dto: RefundDto) {
     return this.refunds.refund(eventId, paymentId, user.id, user.role, dto.reason);
   }
+
+  /** One runner of a race order (the account owner only, as every refund) */
+  @Post(':paymentId/runners/:participantId/refund')
+  refundRunner(
+    @CurrentUser() user: any,
+    @Param('eventId') eventId: string,
+    @Param('paymentId') paymentId: string,
+    @Param('participantId') participantId: string,
+    @Body() dto: RefundDto,
+  ) {
+    return this.refunds.refundRunner(eventId, paymentId, participantId, user.id, user.role, dto.reason);
+  }
 }
 
 /** Refunds to transfer to buyers, for the ZAYA team */

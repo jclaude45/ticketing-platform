@@ -1,15 +1,29 @@
-import { Controller, Get, Post, Patch, Put, Delete, Body, Param, Req, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller, Get, Post, Patch, Put, Delete, Body, Param, Query, Req, Res, UseGuards, UseInterceptors, UploadedFile, HttpCode, HttpStatus,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import { CertificateStatus, ParticipantStatus, Role } from '@prisma/client';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RacesService } from './races.service';
 import { RegistrationsService } from './registrations.service';
+import { RunnerRequestsService } from './runner-requests.service';
+import { OrganizerRunnersService } from './organizer-runners.service';
+import { MAX_RUNNER_FILE } from './private-files';
 import { CustomerGuard } from '../customer/customer.guard';
-import { CreateRaceDto, RaceSettingsDto, RegisterDto, ReplaceTiersDto, UpdateRaceDto } from './dto/race.dto';
+import {
+  AcceptTransferDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RegisterDto, ReplaceTiersDto, ReviewCertificateDto,
+  StartTransferDto, UpdateRaceDto, UpdateRunnerDto,
+} from './dto/race.dto';
+
+/** A runner's file (PDF, JPG, PNG), kept in memory: checked then stored privately */
+const runnerFile = (field: string) => FileInterceptor(field, { storage: memoryStorage(), limits: { fileSize: MAX_RUNNER_FILE, files: 1 } });
 
 /** Organizer: races, price tiers and rules of a « Course » event. */
 @ApiTags('Races')
@@ -90,5 +104,162 @@ export class RegistrationsController {
   @ApiOperation({ summary: 'Runners registered by this account or with its number, with bib and pickup QR' })
   mine(@Req() req: any) {
     return this.registrations.mine(req.customer);
+  }
+}
+
+/** Runner, after registering: certificate, asked files, transfer, deferral, waiting list. */
+@ApiTags('Races')
+@UseGuards(CustomerGuard)
+@Controller('customer')
+export class RunnerRequestsController {
+  constructor(private readonly requests: RunnerRequestsService) {}
+
+  @Post('registrations/:id/certificate')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(runnerFile('file'))
+  @ApiOperation({ summary: 'Send (or send again) the medical certificate: PDF, JPG or PNG, 5 MB at most' })
+  certificate(@Req() req: any, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    return this.requests.uploadCertificate(req.customer, id, file);
+  }
+
+  @Post('registrations/:id/files/:fieldId')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(runnerFile('file'))
+  @ApiOperation({ summary: 'File asked by an organizer question' })
+  answerFile(@Req() req: any, @Param('id') id: string, @Param('fieldId') fieldId: string, @UploadedFile() file: Express.Multer.File) {
+    return this.requests.uploadAnswerFile(req.customer, id, fieldId, file);
+  }
+
+  @Post('registrations/:id/transfer')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Hand the bib to someone (link sent by e-mail or SMS)' })
+  startTransfer(@Req() req: any, @Param('id') id: string, @Body() dto: StartTransferDto) {
+    return this.requests.startTransfer(req.customer, id, dto);
+  }
+
+  @Delete('registrations/:id/transfer')
+  @ApiOperation({ summary: 'Cancel a transfer not taken yet' })
+  cancelTransfer(@Req() req: any, @Param('id') id: string) {
+    return this.requests.cancelTransfer(req.customer, id);
+  }
+
+  @Post('race-transfers/:token/accept')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Take a bib: own record, then the fee (or at once without fee)' })
+  acceptTransfer(@Req() req: any, @Param('token') token: string, @Body() dto: AcceptTransferDto) {
+    return this.requests.acceptTransfer(req.customer, token, dto.runner, dto);
+  }
+
+  @Post('registrations/:id/deferral')
+  @HttpCode(HttpStatus.OK)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(runnerFile('proof'))
+  @ApiOperation({ summary: 'Defer with a proof (injury, medical reason, pregnancy): the place is freed' })
+  deferral(@Req() req: any, @Param('id') id: string, @Body() dto: DeferralDto, @UploadedFile() proof: Express.Multer.File) {
+    return this.requests.requestDeferral(req.customer, id, dto.reason, dto, proof);
+  }
+
+  @Post('races/:raceId/waitlist')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Join the waiting list of a full race' })
+  joinWaitlist(@Req() req: any, @Param('raceId') raceId: string) {
+    return this.requests.joinWaitlist(req.customer, raceId);
+  }
+
+  @Delete('races/:raceId/waitlist')
+  @ApiOperation({ summary: 'Leave the waiting list (an invitation passes to the next one)' })
+  leaveWaitlist(@Req() req: any, @Param('raceId') raceId: string) {
+    return this.requests.leaveWaitlist(req.customer, raceId);
+  }
+}
+
+/** Public: what a transfer or waiting-list link shows before signing in. */
+@ApiTags('Public Ticketing')
+@Controller('public')
+export class PublicRaceLinksController {
+  constructor(private readonly requests: RunnerRequestsService) {}
+
+  @Get('race-transfers/:token')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  transfer(@Param('token') token: string) {
+    return this.requests.transferInfo(token);
+  }
+
+  @Get('race-waitlist/:token')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  waitlist(@Param('token') token: string) {
+    return this.requests.waitlistInvitation(token);
+  }
+}
+
+/** Organizer: runners of a « Course », their certificates, the timing export and the race dashboard. */
+@ApiTags('Races')
+@ApiBearerAuth('JWT-auth')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ORGANIZER, Role.ADMIN, Role.SUPER_ADMIN)
+@Controller('events/:eventId/race')
+export class OrganizerRunnersController {
+  constructor(private readonly runners: OrganizerRunnersService) {}
+
+  @Get('dashboard')
+  @ApiOperation({ summary: 'Runners against the quota, takings, certificates to check, bibs handed over' })
+  dashboard(@Param('eventId') eventId: string, @CurrentUser() user: any) {
+    return this.runners.dashboard(eventId, user.id, user.role);
+  }
+
+  @Get('runners')
+  @ApiOperation({ summary: 'Runners, filtered by race, status, certificate, bib handed over, or searched' })
+  list(
+    @Param('eventId') eventId: string,
+    @CurrentUser() user: any,
+    @Query('raceId') raceId?: string,
+    @Query('status') status?: ParticipantStatus,
+    @Query('certificate') certificate?: CertificateStatus,
+    @Query('pickedUp') pickedUp?: 'yes' | 'no',
+    @Query('q') q?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.runners.list(eventId, user.id, user.role, { raceId, status, certificate, pickedUp, q, page, limit });
+  }
+
+  @Get('runners/export/timing.csv')
+  @ApiOperation({ summary: 'Timing export (bib, names, sex, birth date, nationality, club, race)' })
+  async timing(@Param('eventId') eventId: string, @CurrentUser() user: any, @Res() res: Response) {
+    const csv = await this.runners.timingCsv(eventId, user.id, user.role);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${csv.fileName}"`);
+    res.send(csv.content);
+  }
+
+  @Get('runners/:id')
+  @ApiOperation({ summary: 'A runner\'s record with its history' })
+  detail(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any) {
+    return this.runners.detail(eventId, id, user.id, user.role);
+  }
+
+  @Patch('runners/:id')
+  @ApiOperation({ summary: 'Set the bib by hand, or cancel the runner' })
+  update(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: UpdateRunnerDto) {
+    return this.runners.update(eventId, id, user.id, user.role, dto);
+  }
+
+  @Patch('runners/:id/certificate')
+  @ApiOperation({ summary: 'Validate the certificate, or refuse it with a reason' })
+  review(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: ReviewCertificateDto) {
+    return this.runners.reviewCertificate(eventId, id, user.id, user.role, dto.decision, dto.reason);
+  }
+
+  @Get('runners/:id/files/:kind')
+  @ApiOperation({ summary: 'A runner\'s file: certificate, deferral, or answer-<question id>' })
+  async file(@Param('eventId') eventId: string, @Param('id') id: string, @Param('kind') kind: string, @CurrentUser() user: any, @Res() res: Response) {
+    const f = await this.runners.file(eventId, id, user.id, user.role, kind);
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Disposition', `inline; filename="${f.name}"`);
+    // Health data: never kept by a browser or a proxy
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(f.buffer);
   }
 }

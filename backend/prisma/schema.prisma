@@ -96,6 +96,30 @@ enum ParticipantStatus {
   CANCELLED
 }
 
+enum CertificateStatus {
+  TO_PROVIDE
+  /// Sent, waiting for the organizer
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WaitlistStatus {
+  WAITING
+  /// A freed place is held for them: they register with the link before inviteExpiresAt
+  INVITED
+  REGISTERED
+  EXPIRED
+  LEFT
+}
+
+enum RaceRequestStatus {
+  /// Waiting for the newcomer's record (transfer) or for the fee to be paid
+  PENDING
+  DONE
+  CANCELLED
+}
+
 enum ScanResult {
   VALID
   ALREADY_USED
@@ -261,6 +285,8 @@ model Race {
   /// Places not taken yet (held by an order being paid, or confirmed): taken and given back
   /// in one update, as the tickets' availableCount, so the last place is never sold twice
   availableCount Int
+  /// Freed places held for the waiting list's invited runners (48 hours each)
+  waitlistHeld   Int         @default(0)
   /// Age the runner must have on the race day, from their birth date
   minAge         Int?
   /// Bibs given to this race's runners; ranges of an event's races never overlap
@@ -270,9 +296,10 @@ model Race {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  event        Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event        Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   priceTiers   RacePriceTier[]
   participants Participant[]
+  waitlist     RaceWaitlistEntry[]
 
   @@index([eventId])
 }
@@ -280,46 +307,59 @@ model Race {
 /// A runner on a race, one per bib. Registered by a ZAYA account (often for several runners:
 /// a club, a family); paid with the order (Payment), or confirmed at once when free.
 model Participant {
-  id              String            @id @default(uuid())
-  raceId          String
-  eventId         String
+  id                    String            @id @default(uuid())
+  raceId                String
+  eventId               String
   /// Account that registered the runner (signed in by SMS code)
-  customerId      String?
+  customerId            String?
   /// Order that paid it; null for an order of free races only
-  paymentId       String?
+  paymentId             String?
   /// Reference shared by the runners of one order (the payment reference when paid)
-  orderRef        String
-  firstName       String
-  lastName        String
+  orderRef              String
+  firstName             String
+  lastName              String
   /// Day of birth (no time): the age is counted on the race day
-  birthDate       DateTime          @db.Date
+  birthDate             DateTime          @db.Date
   /// F or M
-  sex             String
+  sex                   String
   /// ISO 3166 code (CD, FR...)
-  nationality     String
-  email           String
-  phone           String
-  emergencyName   String
-  emergencyPhone  String
-  tshirtSize      String?
-  club            String?
+  nationality           String
+  email                 String
+  phone                 String
+  emergencyName         String
+  emergencyPhone        String
+  tshirtSize            String?
+  club                  String?
   /// Answers to the organizer's questions, by question id
-  customValues    Json?
-  rulesAcceptedAt DateTime
+  customValues          Json?
+  rulesAcceptedAt       DateTime
   /// Price of the race when ordered (listed price, before ZAYA's fee) and its tier
-  price           Decimal           @db.Decimal(10, 2)
-  tierLabel       String
-  bibNumber       Int?
-  status          ParticipantStatus @default(PENDING_PAYMENT)
-  confirmedAt     DateTime?
+  price                 Decimal           @db.Decimal(10, 2)
+  tierLabel             String
+  bibNumber             Int?
+  status                ParticipantStatus @default(PENDING_PAYMENT)
+  confirmedAt           DateTime?
   /// Bib handed over at the pickup desk
-  checkedInAt     DateTime?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  checkedInAt           DateTime?
+  /// Medical certificate: file in the private store, the organizer's decision and its reason
+  certificateStatus     CertificateStatus @default(TO_PROVIDE)
+  certificateKey        String?
+  certificateUploadedAt DateTime?
+  certificateNote       String?
+  /// Runner who held this bib before a transfer (their record stays, TRANSFERRED, without bib)
+  transferredFromId     String?
+  /// Took the place of the waiting list's invitation
+  waitlistEntryId       String?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
 
-  race     Race      @relation(fields: [raceId], references: [id])
-  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  payment  Payment?  @relation(fields: [paymentId], references: [id])
+  race      Race                 @relation(fields: [raceId], references: [id])
+  customer  Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payment   Payment?             @relation(fields: [paymentId], references: [id])
+  history   ParticipantHistory[]
+  transfers RaceTransfer[]
+  deferral  RaceDeferral?
+  refund    Refund?
 
   @@unique([raceId, bibNumber])
   @@index([eventId])
@@ -327,6 +367,89 @@ model Participant {
   @@index([orderRef])
   @@index([customerId])
   @@index([phone])
+}
+
+/// What happened to a runner: bib or status changed, certificate sent or decided, transfer,
+/// deferral, refund. Kept when the runner is transferred (the old holder stays readable).
+model ParticipantHistory {
+  id            String   @id @default(uuid())
+  participantId String
+  action        String
+  data          Json     @default("{}")
+  /// customer, organizer or system
+  actorType     String
+  actorId       String?
+  createdAt     DateTime @default(now())
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([participantId])
+}
+
+/// A bib handed to someone else: the holder names them (e-mail or phone), the newcomer fills
+/// their record and pays the fee; the bib number stays, the old record is kept as TRANSFERRED
+model RaceTransfer {
+  id               String            @id @default(uuid())
+  participantId    String
+  /// SHA-256 of the link's secret: the link itself is never stored
+  tokenHash        String            @unique
+  toEmail          String?
+  toPhone          String?
+  fee              Decimal           @db.Decimal(10, 2)
+  status           RaceRequestStatus @default(PENDING)
+  expiresAt        DateTime
+  /// Newcomer's record while the fee is being paid
+  newRunner        Json?
+  newCustomerId    String?
+  paymentId        String?           @unique
+  /// The runner record created for the newcomer
+  newParticipantId String?
+  createdAt        DateTime          @default(now())
+  completedAt      DateTime?
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  payment     Payment?    @relation("RaceTransferPayment", fields: [paymentId], references: [id])
+
+  @@index([participantId])
+}
+
+/// Deferral of a registration (injury, medical reason, pregnancy) with its proof: once the fee
+/// is paid (or at once without fee), the runner is DEFERRED and the place freed
+model RaceDeferral {
+  id            String            @id @default(uuid())
+  participantId String            @unique
+  reason        String
+  proofKey      String
+  fee           Decimal           @db.Decimal(10, 2)
+  status        RaceRequestStatus @default(PENDING)
+  paymentId     String?           @unique
+  createdAt     DateTime          @default(now())
+  completedAt   DateTime?
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  payment     Payment?    @relation("RaceDeferralPayment", fields: [paymentId], references: [id])
+}
+
+/// Waiting list of a full race: when a place frees up, the first waiting account gets a link
+/// valid 48 hours with the place held for them, then the next one
+model RaceWaitlistEntry {
+  id              String         @id @default(uuid())
+  raceId          String
+  customerId      String
+  status          WaitlistStatus @default(WAITING)
+  createdAt       DateTime       @default(now())
+  invitedAt       DateTime?
+  inviteExpiresAt DateTime?
+  /// SHA-256 of the invitation link's secret
+  inviteTokenHash String?        @unique
+  /// The invitation was sent (e-mail or SMS)
+  notifiedAt      DateTime?
+
+  race     Race     @relation(fields: [raceId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([raceId, customerId])
+  @@index([raceId, status, createdAt])
 }
 
 /// A dated price of a race (« Early bird » until 31 January, then the normal price): the one
@@ -913,9 +1036,12 @@ model Payment {
   updatedAt     DateTime      @updatedAt
 
   event        Event         @relation(fields: [eventId], references: [id])
-  refund       Refund?
+  /// The order's refund, and for a race order the refunds of single runners
+  refunds      Refund[]
   merchOrder   MerchOrder?
   participants Participant[]
+  raceTransfer RaceTransfer? @relation("RaceTransferPayment")
+  raceDeferral RaceDeferral? @relation("RaceDeferralPayment")
 
   @@index([reference])
   @@index([orderNumber])
@@ -1125,19 +1251,22 @@ model Payout {
 
 /// An online order given back to its buyer: asked by the organizer, transferred by the ZAYA team
 model Refund {
-  id            String    @id @default(uuid())
-  paymentId     String    @unique
-  payment       Payment   @relation(fields: [paymentId], references: [id])
+  id            String       @id @default(uuid())
+  /// One refund for a whole order; a race order may also have one per runner (participantId)
+  paymentId     String
+  payment       Payment      @relation(fields: [paymentId], references: [id])
+  participantId String?      @unique
+  participant   Participant? @relation(fields: [participantId], references: [id])
   eventId       String
   organizerId   String
   /// What the buyer paid, given back in full
-  amount        Decimal   @db.Decimal(12, 2)
+  amount        Decimal      @db.Decimal(12, 2)
   currency      String
   reason        String?
   /// REQUESTED, then PAID once the transfer is made
-  status        String    @default("REQUESTED")
+  status        String       @default("REQUESTED")
   requestedById String?
-  requestedAt   DateTime  @default(now())
+  requestedAt   DateTime     @default(now())
   paidAt        DateTime?
   paidById      String?
   /// Transfer reference (mobile money transaction, card refund)
@@ -1146,6 +1275,7 @@ model Refund {
 
   @@index([status])
   @@index([eventId])
+  @@index([paymentId])
 }
 
 /// Buyer using the ZAYA app: signs in with a phone number and a code sent by SMS (no password,
@@ -1173,6 +1303,7 @@ model Customer {
 
   sessions     CustomerSession[]
   participants Participant[]
+  waitlist     RaceWaitlistEntry[]
 }
 
 /// The phone a customer is signed in on: one at a time, so a ticket's QR shows on one device only

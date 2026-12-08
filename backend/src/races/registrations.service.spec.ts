@@ -31,6 +31,7 @@ function setup(opts: { others?: any[]; maxFree?: number } = {}) {
     $queryRaw: jest.fn().mockResolvedValue([{ bibStart: 1, bibEnd: 999, name: 'x' }]),
   };
   prisma.participant.update = jest.fn();
+  prisma.participantHistory = { create: jest.fn() };
   prisma.$transaction = jest.fn((fn: any) => fn(prisma));
   const payments: any = { initiateRaceOrder: jest.fn().mockResolvedValue({ reference: 'ZAYA-1', status: 'pending_validation' }) };
   const config: any = { get: () => undefined };

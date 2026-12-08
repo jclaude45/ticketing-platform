@@ -12,6 +12,8 @@ export const RaceJob = {
   EXPIRE_HOLD: 'expire-hold',
   /** Bib and pickup QR sent to each confirmed runner */
   CONFIRMATION: 'confirmation',
+  /** A transfer or deferral applied once its fee is paid: the runners are told */
+  REQUEST_DONE: 'request-done',
 } as const;
 
 export const HOLD_MINUTES = 15;
@@ -22,4 +24,13 @@ export interface ExpireHoldJob {
 
 export interface ConfirmationJob {
   participantIds: string[];
+}
+
+export interface RequestDoneJob {
+  kind: 'transfer' | 'deferral';
+  /** Transfer: the old and new records */
+  oldId?: string;
+  newId?: string;
+  /** Deferral */
+  participantId?: string;
 }

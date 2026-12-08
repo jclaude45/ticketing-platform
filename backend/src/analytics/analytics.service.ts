@@ -65,10 +65,15 @@ export class AnalyticsService {
       }),
       this.prisma.payment.aggregate({ where: { eventId, status: 'REFUNDED', currency: eventCurrency }, _sum: { feeAmount: true } }),
     ]);
+    // Runners of race orders refunded one by one (their order stays completed)
+    const runnerRefunds = await this.prisma.refund.aggregate({
+      where: { eventId, currency: eventCurrency, participantId: { not: null }, payment: { status: 'COMPLETED' } },
+      _sum: { amount: true },
+    });
     (sales as any).online = {
       orders: online._count,
       gross: Number(online._sum.amount ?? 0),
-      net: Number(online._sum.netAmount ?? 0) - Number(refundedOnline._sum.feeAmount ?? 0),
+      net: Number(online._sum.netAmount ?? 0) - Number(refundedOnline._sum.feeAmount ?? 0) - Number(runnerRefunds._sum.amount ?? 0),
     };
 
     // Scans grouped by hour (last 24 h buckets)
