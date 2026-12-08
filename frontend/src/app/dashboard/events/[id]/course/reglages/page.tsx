@@ -46,6 +46,8 @@ export default function RaceSettingsPage() {
   const { data: event } = useEvent(eventId);
   const tz = event?.timeZone ?? DEFAULT_TIME_ZONE;
   const { data, isLoading } = useQuery({ queryKey: ['race-setup', eventId], queryFn: () => racesApi.setup(eventId) });
+  // Every race free: nobody pays, so nothing can be refunded
+  const allFree = !!data?.races.length && data.races.every(r => r.priceTiers.every(t => Number(t.amount) === 0));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
 
@@ -161,10 +163,16 @@ export default function RaceSettingsPage() {
       <section className="grid gap-6 border-b border-gray-200 pb-6 md:grid-cols-2 dark:border-gray-800">
         <div className="space-y-4">
           <h2 className="text-lg font-bold text-black dark:text-white">Remboursement</h2>
-          <Field label="Règle affichée aux coureurs" hint="Vous déclenchez vous-même les remboursements, coureur par coureur, depuis sa fiche.">
-            <textarea rows={3} value={draft.refundPolicy} onChange={e => update({ refundPolicy: e.target.value })} maxLength={2000} placeholder="Ex. : remboursement de 80 % jusqu'au 30 avril, aucun ensuite." className={cn(inputClass, 'resize-none')} />
-          </Field>
-          <Field label="Jusqu'au" className="max-w-xs"><input type="datetime-local" value={draft.refundDeadline} onChange={e => update({ refundDeadline: e.target.value })} className={inputClass} /></Field>
+          {allFree ? (
+            <p className="text-sm text-gray-500">Toutes vos épreuves sont gratuites : les coureurs ne paient rien, il n&apos;y a donc pas de remboursement. Cette règle n&apos;apparaît pas sur la page de la course.</p>
+          ) : (
+            <>
+              <Field label="Règle affichée aux coureurs" hint="Vous déclenchez vous-même les remboursements, coureur par coureur, depuis sa fiche.">
+                <textarea rows={3} value={draft.refundPolicy} onChange={e => update({ refundPolicy: e.target.value })} maxLength={2000} placeholder="Ex. : remboursement de 80 % jusqu'au 30 avril, aucun ensuite." className={cn(inputClass, 'resize-none')} />
+              </Field>
+              <Field label="Jusqu'au" className="max-w-xs"><input type="datetime-local" value={draft.refundDeadline} onChange={e => update({ refundDeadline: e.target.value })} className={inputClass} /></Field>
+            </>
+          )}
         </div>
         <div className="space-y-4">
           <h2 className="text-lg font-bold text-black dark:text-white">Règlement</h2>

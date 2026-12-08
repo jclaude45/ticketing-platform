@@ -6,7 +6,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Award, CalendarClock, CircleDollarSign, Cpu, Download, HeartPulse, Loader2, Luggage, MapPin, Repeat, Shirt, Stethoscope, Ticket, Trophy, Utensils,
+  Award, CalendarClock, CircleDollarSign, Cpu, Download, HeartPulse, Loader2, Luggage, MapPin, Repeat, Shirt, Stethoscope, Ticket, Trophy,
 } from 'lucide-react';
 import { money } from '@/components/billetterie/Shop';
 import { ElevationProfile } from '@/components/races/ElevationProfile';
@@ -16,6 +16,7 @@ import {
 } from '@/lib/runner';
 import { useSignedIn, PhoneSignIn } from '@/components/courses/PhoneSignIn';
 import { ShareButtons } from '@/components/courses/ShareButtons';
+import { WaterBottle } from '@/components/courses/WaterBottle';
 import { Stars } from '@/components/courses/Stars';
 
 // Leaflet needs the browser
@@ -27,8 +28,8 @@ const CourseMap = dynamic(() => import('./CourseMap'), {
 const day = (iso: string | null, tz?: string) =>
   iso ? new Date(iso).toLocaleDateString('fr-FR', { timeZone: tz ?? 'Africa/Kinshasa', day: 'numeric', month: 'long', year: 'numeric' }) : '';
 
-const INCLUDED_ICONS: Record<string, typeof Award> = {
-  MEDAL: Award, TIMING_CHIP: Cpu, TSHIRT: Shirt, REFRESHMENTS: Utensils, BAG_DROP: Luggage, MEDICAL: HeartPulse,
+const INCLUDED_ICONS: Record<string, (p: { className?: string; strokeWidth?: number }) => React.ReactNode> = {
+  MEDAL: Award, TIMING_CHIP: Cpu, TSHIRT: Shirt, REFRESHMENTS: WaterBottle, BAG_DROP: Luggage, MEDICAL: HeartPulse,
 };
 
 /**
@@ -183,13 +184,16 @@ export function RaceSection({ eventId, eventName, timeZone, ended }: { eventId: 
               : 'Pas de report.'}
           </p>
         </div>
-        <div className="flex items-start gap-5">
-          <CircleDollarSign className="h-9 w-9 flex-shrink-0" strokeWidth={1.4} />
-          <p className="t-lead whitespace-pre-line">
-            {c.refund.policy ?? 'Remboursement si la course est annulée.'}
-            {c.refund.deadline && `\nJusqu'au ${day(c.refund.deadline, timeZone)}.`}
-          </p>
-        </div>
+        {/* Free races: nothing was paid, nothing to refund */}
+        {c.refund && (
+          <div className="flex items-start gap-5">
+            <CircleDollarSign className="h-9 w-9 flex-shrink-0" strokeWidth={1.4} />
+            <p className="t-lead whitespace-pre-line">
+              {c.refund.policy ?? 'Remboursement si la course est annulée.'}
+              {c.refund.deadline && `\nJusqu'au ${day(c.refund.deadline!, timeZone)}.`}
+            </p>
+          </div>
+        )}
       </section>
 
       {video && (

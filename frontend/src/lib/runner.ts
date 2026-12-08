@@ -164,7 +164,8 @@ export interface PublicRaces {
     certificate: { required: boolean; deadline: string | null };
     transfer: { allowed: boolean; deadline: string | null; fee: number | null };
     deferral: { allowed: boolean; deadline: string | null; fee: number | null };
-    refund: { policy: string | null; deadline: string | null };
+    /** null: every race is free, nothing to refund */
+    refund: { policy: string | null; deadline: string | null } | null;
   };
   rules: string | null; tshirtSizes: string[]; customFields: FormQuestion[]; maxFreePerOrder: number;
   included: string[]; labels: string[]; faq: { q: string; a: string }[]; gallery: string[]; videoUrl: string | null;

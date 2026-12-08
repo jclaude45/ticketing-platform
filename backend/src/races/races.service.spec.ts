@@ -123,6 +123,15 @@ describe('RacesService (public)', () => {
     const res = await service.getPublic('ev', new Date('2027-02-10T00:00:00Z'));
     expect(res.races[0].price).toMatchObject({ amount: 32.7 });
     expect(res.races[1].price).toMatchObject({ amount: 0, free: true });
+    // One paid race: the refund rule is shown
+    expect(res.conditions.refund).not.toBeNull();
+  });
+
+  it('shows no refund rule when every race is free (nobody pays)', async () => {
+    const free = race({ priceTiers: [{ label: 'Gratuit', amount: new Prisma.Decimal(0), startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-03-14T06:00:00Z') }] });
+    const { service } = setup({ races: [free, { ...free, id: 'r2' }] });
+    const res = await service.getPublic('ev', new Date('2027-02-10T00:00:00Z'));
+    expect(res.conditions.refund).toBeNull();
   });
 
   it('closes a full race, and hides drafts and other event types', async () => {
