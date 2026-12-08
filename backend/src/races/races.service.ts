@@ -61,7 +61,7 @@ export class RacesService {
   private async assertRaceEvent(eventId: string, userId: string, role: Role) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, organizerId: true, type: true, currency: true, startDate: true, endDate: true },
+      select: { id: true, organizerId: true, type: true, currency: true, startDate: true, endDate: true, timeZone: true },
     });
     if (!event) throw new NotFoundException('Événement introuvable');
     if (role !== Role.ADMIN && role !== Role.SUPER_ADMIN && event.organizerId !== userId) {
@@ -142,7 +142,7 @@ export class RacesService {
   async createRace(eventId: string, userId: string, role: Role, dto: CreateRaceDto) {
     const event = await this.assertRaceEvent(eventId, userId, role);
     const startAt = this.raceStart(dto.startAt, event);
-    const tiers = checkTiers(this.tiersIn(dto.priceTiers), startAt, event.currency);
+    const tiers = checkTiers(this.tiersIn(dto.priceTiers), startAt, event.currency, event.timeZone);
     const others = await this.prisma.race.findMany({ where: { eventId }, select: { id: true, name: true, bibStart: true, bibEnd: true } });
     if (others.length >= 20) throw new BadRequestException('20 épreuves au plus par événement');
     checkBibRange({ name: dto.name, bibStart: dto.bibStart, bibEnd: dto.bibEnd }, dto.capacity, others);
@@ -172,7 +172,7 @@ export class RacesService {
     const race = await this.findRace(eventId, raceId);
 
     const startAt = dto.startAt ? this.raceStart(dto.startAt, event) : race.startAt;
-    if (dto.startAt) checkTiers(race.priceTiers.map(tierRow), startAt, event.currency);
+    if (dto.startAt) checkTiers(race.priceTiers.map(tierRow), startAt, event.currency, event.timeZone);
     const capacity = dto.capacity ?? race.capacity;
     const range = { id: race.id, name: dto.name ?? race.name, bibStart: dto.bibStart ?? race.bibStart, bibEnd: dto.bibEnd ?? race.bibEnd };
     const others = await this.prisma.race.findMany({ where: { eventId }, select: { id: true, name: true, bibStart: true, bibEnd: true } });
@@ -210,7 +210,7 @@ export class RacesService {
   async replaceTiers(eventId: string, raceId: string, userId: string, role: Role, priceTiers: PriceTierDto[]) {
     const event = await this.assertRaceEvent(eventId, userId, role);
     const race = await this.findRace(eventId, raceId);
-    const tiers = checkTiers(this.tiersIn(priceTiers), race.startAt, event.currency);
+    const tiers = checkTiers(this.tiersIn(priceTiers), race.startAt, event.currency, event.timeZone);
     // A price paid stays on its order: replacing the tiers never changes what was charged
     await this.prisma.$transaction([
       this.prisma.racePriceTier.deleteMany({ where: { raceId } }),

@@ -66,7 +66,13 @@ export default function RacesPage() {
       };
       const priceTiers = d.tiers.map(t => ({ label: t.label.trim(), amount: Number(t.amount || 0), startsAt: wallToIso(t.startsAt, tz), endsAt: wallToIso(t.endsAt, tz) }));
       if (editing === 'new') return racesApi.createRace(eventId, { ...fields, priceTiers });
-      // Tiers first when the start moves earlier would fail its check: the race goes first, then its tiers
+      // Each save is checked against the start the race has then: a start moved earlier takes the
+      // new tiers first (they end by it, so by the old one too), a start moved later the race first
+      const before = data?.races.find(r => r.id === editing)?.startAt;
+      if (before && new Date(fields.startAt) < new Date(before)) {
+        await racesApi.replaceTiers(eventId, editing!, priceTiers);
+        return racesApi.updateRace(eventId, editing!, fields);
+      }
       await racesApi.updateRace(eventId, editing!, fields);
       return racesApi.replaceTiers(eventId, editing!, priceTiers);
     },
@@ -81,6 +87,13 @@ export default function RacesPage() {
   });
 
   const set = (patch: Partial<RaceDraft>) => setDraft(d => (d ? { ...d, ...patch } : d));
+  // A new start: the tiers that ended at the old start, or would now end after it, end at the new one
+  // (otherwise the last tier outlasts the start and the save is refused)
+  const setStart = (startAt: string) => setDraft(d => (d ? {
+    ...d,
+    startAt,
+    tiers: startAt ? d.tiers.map(t => (t.endsAt === d.startAt || t.endsAt > startAt ? { ...t, endsAt: startAt } : t)) : d.tiers,
+  } : d));
   const setTier = (i: number, patch: Partial<TierDraft>) => setDraft(d => (d ? { ...d, tiers: d.tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) } : d));
   const now = Date.now();
 
@@ -171,7 +184,7 @@ export default function RacesPage() {
                   </Field>
                 </div>
                 <Field label="Départ" required hint="Heure locale de l'événement">
-                  <input type="datetime-local" value={draft.startAt} onChange={e => set({ startAt: e.target.value })} required className={inputClass} />
+                  <input type="datetime-local" value={draft.startAt} onChange={e => setStart(e.target.value)} required className={inputClass} />
                 </Field>
                 <div className="grid grid-cols-2 gap-4">
                   <Field label="Places" required><input type="number" min="1" value={draft.capacity} onChange={e => set({ capacity: e.target.value })} required className={inputClass} /></Field>

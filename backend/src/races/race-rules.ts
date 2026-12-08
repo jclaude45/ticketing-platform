@@ -27,14 +27,17 @@ export function nextTier<T extends TierLike>(tiers: T[], at: Date): T | null {
  * by the start of the race, with amounts the currency can hold (whole francs for CDF).
  * Returns them sorted by start.
  */
-export function checkTiers<T extends TierLike>(tiers: T[], raceStart: Date, currency: string): T[] {
+export function checkTiers<T extends TierLike>(tiers: T[], raceStart: Date, currency: string, timeZone = 'Africa/Kinshasa'): T[] {
+  const at = (d: Date) => d.toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone });
   if (!tiers.length) throw new BadRequestException('Ajoutez au moins un tarif');
   if (tiers.length > 10) throw new BadRequestException('10 tarifs au plus par épreuve');
   const sorted = [...tiers].sort((a, b) => +a.startsAt - +b.startsAt);
   sorted.forEach((t, i) => {
     const name = `Tarif « ${t.label} »`;
     if (!(t.startsAt < t.endsAt)) throw new BadRequestException(`${name} : la fin doit venir après le début`);
-    if (t.endsAt > raceStart) throw new BadRequestException(`${name} : il doit se terminer au plus tard au départ de l'épreuve`);
+    if (t.endsAt > raceStart) {
+      throw new BadRequestException(`${name} : il se termine le ${at(t.endsAt)}, après le départ de l'épreuve (le ${at(raceStart)}). Avancez sa date de fin au départ au plus tard.`);
+    }
     if (!Number.isFinite(t.amount) || t.amount < 0) throw new BadRequestException(`${name} : montant invalide`);
     const cents = t.amount * 100;
     if (currency === 'CDF' ? !Number.isInteger(t.amount) : Math.abs(Math.round(cents) - cents) > 1e-6) {
