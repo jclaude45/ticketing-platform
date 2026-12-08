@@ -370,7 +370,8 @@ export class RacesService {
         certificate: { required: s.certificateRequired, deadline: s.certificateDeadline },
         transfer: { allowed: !!s.transferDeadline && s.transferDeadline > at, deadline: s.transferDeadline, fee: s.transferFee },
         deferral: { allowed: !!s.deferralDeadline && s.deferralDeadline > at, deadline: s.deferralDeadline, fee: s.deferralFee },
-        refund: { policy: s.refundPolicy, deadline: s.refundDeadline },
+        // Only races someone pays for can be refunded
+        refund: races.some((r) => r.priceTiers.some((t) => Number(t.amount) > 0)) ? { policy: s.refundPolicy, deadline: s.refundDeadline } : null,
       },
       rules: s.rules,
       tshirtSizes: s.tshirtSizes,
