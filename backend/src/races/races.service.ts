@@ -4,6 +4,30 @@ import { PrismaService } from '../prisma/prisma.service';
 import { cleanFields, RACE_FIELD_TYPES } from '../invitations/guest-form';
 import { buyerUnitPrice } from '../billing/pricing';
 import { activeTier, checkBibRange, checkTiers, nextTier } from './race-rules';
+import { StorageService } from '../storage/storage.service';
+import { buildTrack, MAX_GPX_BYTES, type Track } from './gpx';
+import { randomUUID } from 'crypto';
+
+/** What a registration may include (the race page shows them with an icon) */
+export const INCLUDED = ['MEDAL', 'TIMING_CHIP', 'TSHIRT', 'REFRESHMENTS', 'BAG_DROP', 'MEDICAL'] as const;
+const MAX_GALLERY = 12;
+const IMAGE_TYPES = [
+  { mime: 'image/jpeg', ext: 'jpg', magic: [0xff, 0xd8, 0xff] },
+  { mime: 'image/png', ext: 'png', magic: [0x89, 0x50, 0x4e, 0x47] },
+  { mime: 'image/webp', ext: 'webp', magic: [0x52, 0x49, 0x46, 0x46] },
+];
+
+/** An https link, or null; `hosts`: the sites it may point to */
+function cleanUrl(v: string | null | undefined, what: string, hosts?: RegExp): string | null | undefined {
+  if (v === undefined) return undefined;
+  const s = v?.trim();
+  if (!s) return null;
+  let url: URL;
+  try { url = new URL(s); } catch { throw new BadRequestException(`${what} : lien invalide`); }
+  if (url.protocol !== 'https:') throw new BadRequestException(`${what} : lien https attendu`);
+  if (hosts && !hosts.test(url.hostname)) throw new BadRequestException(`${what} : lien YouTube, Facebook ou Vimeo attendu`);
+  return url.toString();
+}
 import { CreateRaceDto, PriceTierDto, RaceSettingsDto, UpdateRaceDto } from './dto/race.dto';
 
 type Tx = Prisma.TransactionClient;
@@ -19,7 +43,7 @@ const tierRow = (t: { label: string; amount: Prisma.Decimal | number; startsAt: 
  */
 @Injectable()
 export class RacesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storage: StorageService) {}
 
   private async assertRaceEvent(eventId: string, userId: string, role: Role) {
     const event = await this.prisma.event.findUnique({
@@ -92,6 +116,7 @@ export class RacesService {
         ? undefined
         : (cleanFields(dto.customFields, races.map((r) => r.id), RACE_FIELD_TYPES) as unknown as Prisma.InputJsonValue),
       maxFreePerOrder: dto.maxFreePerOrder,
+      ...this.pageFields(dto),
     };
     const saved = await this.prisma.raceSettings.upsert({
       where: { eventId },
@@ -195,6 +220,85 @@ export class RacesService {
     return { deleted: true };
   }
 
+  /** The race's course from a GPX: simplified for the map and profile, the file kept for download */
+  async saveTrack(eventId: string, raceId: string, userId: string, role: Role, file?: Express.Multer.File) {
+    await this.assertRaceEvent(eventId, userId, role);
+    const race = await this.findRace(eventId, raceId);
+    if (!file?.buffer?.length) throw new BadRequestException('Joignez le fichier GPX du parcours');
+    if (file.buffer.length > MAX_GPX_BYTES) throw new BadRequestException('Fichier GPX trop lourd : 5 Mo au plus');
+    const track = buildTrack(file.buffer.toString('utf8'));
+    const stored = await this.storage.uploadBuffer(file.buffer, `${randomUUID()}.gpx`, 'application/gpx+xml', 'race-gpx');
+    const updated = await this.prisma.race.update({
+      where: { id: race.id },
+      data: { track: track as unknown as Prisma.InputJsonValue, gpxUrl: stored.url },
+      include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
+    });
+    return this.raceForOrganizer(updated);
+  }
+
+  async deleteTrack(eventId: string, raceId: string, userId: string, role: Role) {
+    await this.assertRaceEvent(eventId, userId, role);
+    const race = await this.findRace(eventId, raceId);
+    const updated = await this.prisma.race.update({
+      where: { id: race.id },
+      data: { track: Prisma.DbNull, gpxUrl: null },
+      include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
+    });
+    return this.raceForOrganizer(updated);
+  }
+
+  /** A photo of the race's gallery (JPEG, PNG or WebP, 5 MB at most, 12 photos at most) */
+  async addPhoto(eventId: string, userId: string, role: Role, file?: Express.Multer.File) {
+    await this.assertRaceEvent(eventId, userId, role);
+    const buffer = file?.buffer;
+    if (!buffer?.length) throw new BadRequestException('Joignez une photo');
+    this.storage.validateFileSize(buffer.length, 5 * 1024 * 1024);
+    const kind = IMAGE_TYPES.find((t) => t.magic.every((b, i) => buffer[i] === b));
+    if (!kind) throw new BadRequestException('Photo : JPEG, PNG ou WebP');
+    const settings = await this.prisma.raceSettings.findUnique({ where: { eventId }, select: { gallery: true } });
+    if ((settings?.gallery.length ?? 0) >= MAX_GALLERY) throw new BadRequestException(`${MAX_GALLERY} photos au plus`);
+    const stored = await this.storage.uploadBuffer(buffer, `${randomUUID()}.${kind.ext}`, kind.mime, 'race-gallery');
+    const saved = await this.prisma.raceSettings.upsert({
+      where: { eventId },
+      create: { eventId, gallery: [stored.url] },
+      update: { gallery: { push: stored.url } },
+    });
+    return { gallery: saved.gallery };
+  }
+
+  async removePhoto(eventId: string, userId: string, role: Role, url: string) {
+    await this.assertRaceEvent(eventId, userId, role);
+    const settings = await this.prisma.raceSettings.findUnique({ where: { eventId }, select: { gallery: true } });
+    const gallery = (settings?.gallery ?? []).filter((u) => u !== url);
+    await this.prisma.raceSettings.update({ where: { eventId }, data: { gallery } });
+    return { gallery };
+  }
+
+  /** The race page's own fields, checked: what is included, labels, FAQ, video, bib pickup */
+  private pageFields(dto: RaceSettingsDto) {
+    const included = dto.included?.map((v) => v.toUpperCase());
+    if (included?.some((v) => !(INCLUDED as readonly string[]).includes(v))) throw new BadRequestException('Élément inclus inconnu');
+    const labels = dto.labels?.map((l) => l.trim()).filter(Boolean);
+    if (labels && new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) throw new BadRequestException('Chaque label une seule fois');
+    const faq = dto.faq?.map((x, i) => {
+      const q = typeof x?.q === 'string' ? x.q.trim() : '';
+      const a = typeof x?.a === 'string' ? x.a.trim() : '';
+      if (!q || !a) throw new BadRequestException(`FAQ, question ${i + 1} : question et réponse requises`);
+      if (q.length > 200 || a.length > 2000) throw new BadRequestException(`FAQ, question ${i + 1} : trop longue`);
+      return { q, a };
+    });
+    const text = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
+    return {
+      included: included ? [...new Set(included)] : undefined,
+      labels,
+      faq: faq as Prisma.InputJsonValue | undefined,
+      videoUrl: cleanUrl(dto.videoUrl, 'Vidéo', /(^|\.)(youtube\.com|youtu\.be|facebook\.com|fb\.watch|vimeo\.com)$/i),
+      pickupPlace: text(dto.pickupPlace),
+      pickupHours: text(dto.pickupHours),
+      pickupMapUrl: cleanUrl(dto.pickupMapUrl, 'Plan d\'accès'),
+    };
+  }
+
   // ─── Public ─────────────────────────────────────────────────────────────────
 
   /**
@@ -235,6 +339,8 @@ export class RacesService {
           // No active tier: registrations not open yet, or closed
           open: !!current && r.availableCount > 0,
           price: current ? { label: current.label, amount: price(current.amount), free: current.amount === 0, until: current.endsAt } : null,
+          track: r.track as unknown as Track | null,
+          gpxUrl: r.gpxUrl,
           nextPrice: next ? { label: next.label, amount: price(next.amount), from: next.startsAt } : null,
         };
       }),
@@ -248,6 +354,12 @@ export class RacesService {
       tshirtSizes: s.tshirtSizes,
       customFields: s.customFields,
       maxFreePerOrder: s.maxFreePerOrder,
+      included: s.included,
+      labels: s.labels,
+      faq: s.faq,
+      gallery: s.gallery,
+      videoUrl: s.videoUrl,
+      pickup: s.pickupPlace || s.pickupHours ? { place: s.pickupPlace, hours: s.pickupHours, mapUrl: s.pickupMapUrl } : null,
     };
   }
 
@@ -290,6 +402,8 @@ export class RacesService {
       bibEnd: r.bibEnd,
       taken: r.capacity - r.availableCount,
       priceTiers: r.priceTiers.map((t: any) => ({ id: t.id, ...tierRow(t), active: activeTier([tierRow(t)], now) !== null })),
+      track: (r.track as Track | null) ?? null,
+      gpxUrl: r.gpxUrl ?? null,
     };
   }
 
@@ -308,6 +422,14 @@ export class RacesService {
       tshirtSizes: s?.tshirtSizes ?? [],
       customFields: (s?.customFields as unknown[]) ?? [],
       maxFreePerOrder: s?.maxFreePerOrder ?? 10,
+      included: s?.included ?? [],
+      labels: s?.labels ?? [],
+      faq: (s?.faq as { q: string; a: string }[]) ?? [],
+      gallery: s?.gallery ?? [],
+      videoUrl: s?.videoUrl ?? null,
+      pickupPlace: s?.pickupPlace ?? null,
+      pickupHours: s?.pickupHours ?? null,
+      pickupMapUrl: s?.pickupMapUrl ?? null,
     };
   }
 }

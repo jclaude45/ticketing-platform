@@ -47,7 +47,7 @@ async function main() {
       },
     });
 
-    const races = new RacesService(prisma as any);
+    const races = new RacesService(prisma as any, {} as any);
     const as = [event.id, organizer.id, Role.ORGANIZER] as const;
     const tiers = (early: number, normal: number, start: string) => [
       { label: 'Early bird', amount: early, startsAt: '2026-12-01T00:00:00Z', endsAt: '2027-03-01T00:00:00Z' },

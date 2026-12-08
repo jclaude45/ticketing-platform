@@ -293,6 +293,11 @@ model Race {
   bibStart       Int
   bibEnd         Int
   position       Int         @default(0)
+  /// The course, from the organizer's GPX: simplified points [lat, lon, elevation] and its
+  /// figures (length, climb, descent, lowest and highest point), for the map and the profile
+  track          Json?
+  /// The original GPX file, downloadable by the runners
+  gpxUrl         String?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -491,6 +496,19 @@ model RaceSettings {
   customFields        Json      @default("[]")
   /// Free registrations one order may hold (a club registering its runners)
   maxFreePerOrder     Int       @default(10)
+  /// What the registration includes: MEDAL, TIMING_CHIP, TSHIRT, REFRESHMENTS, BAG_DROP, MEDICAL
+  included            String[]  @default([])
+  /// The organizer's labels (« Parcours plat », « Course officielle »), 5 at most
+  labels              String[]  @default([])
+  /// Questions and answers shown on the race page: [{ q, a }]
+  faq                 Json      @default("[]")
+  /// Photos of the race (public images), and a video link (YouTube, Facebook)
+  gallery             String[]  @default([])
+  videoUrl            String?
+  /// Bib pickup: place, days and hours, map link (race page and the J-7 / J-1 messages)
+  pickupPlace         String?
+  pickupHours         String?
+  pickupMapUrl        String?
   updatedAt           DateTime  @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
