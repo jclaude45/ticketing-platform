@@ -6,7 +6,8 @@ import * as crypto from 'crypto';
  * table, drink, meal...) and the guest's link to it.
  */
 
-export type FieldType = 'CHOICE' | 'TEXT' | 'YESNO';
+/** DATE and FILE are asked on race registrations only (see cleanFields' `types`) */
+export type FieldType = 'CHOICE' | 'TEXT' | 'YESNO' | 'DATE' | 'FILE';
 export type AskPhone = 'HIDDEN' | 'OPTIONAL' | 'REQUIRED';
 
 export interface FieldOption {
@@ -23,13 +24,14 @@ export interface FormField {
   help?: string | null;
   required: boolean;
   options?: FieldOption[];
-  /** Asked only to guests of these categories (ticket templates); empty = everyone */
+  /** Asked only to guests of these categories (ticket templates, or races); empty = everyone */
   templateIds?: string[];
 }
 
 export type Answers = Record<string, string | boolean>;
 
 const TYPES: FieldType[] = ['CHOICE', 'TEXT', 'YESNO'];
+export const RACE_FIELD_TYPES: FieldType[] = [...TYPES, 'DATE', 'FILE'];
 const ID_RE = /^[A-Za-z0-9_-]{4,24}$/;
 export const ASK_PHONE: AskPhone[] = ['HIDDEN', 'OPTIONAL', 'REQUIRED'];
 const MAX_FIELDS = 30;
@@ -44,7 +46,7 @@ const text = (v: unknown, max: number, what: string): string => {
 };
 
 /** Checks the questions sent by the organizer and keeps only the known properties */
-export function cleanFields(raw: unknown, templateIds: string[]): FormField[] {
+export function cleanFields(raw: unknown, templateIds: string[], types: FieldType[] = TYPES): FormField[] {
   if (!Array.isArray(raw)) throw new BadRequestException('Questions invalides');
   if (raw.length > MAX_FIELDS) throw new BadRequestException(`${MAX_FIELDS} questions au plus`);
   const ids = new Set<string>();
@@ -53,7 +55,7 @@ export function cleanFields(raw: unknown, templateIds: string[]): FormField[] {
     if (!f || typeof f !== 'object') throw new BadRequestException(`${where} invalide`);
     if (typeof f.id !== 'string' || !ID_RE.test(f.id) || ids.has(f.id)) throw new BadRequestException(`${where} : identifiant invalide`);
     ids.add(f.id);
-    if (!TYPES.includes(f.type)) throw new BadRequestException(`${where} : type inconnu`);
+    if (!types.includes(f.type)) throw new BadRequestException(`${where} : type inconnu`);
     const field: FormField = {
       id: f.id,
       type: f.type,
@@ -78,7 +80,7 @@ export function cleanFields(raw: unknown, templateIds: string[]): FormField[] {
     }
     if (Array.isArray(f.templateIds) && f.templateIds.length) {
       const unknown = f.templateIds.find((t: unknown) => typeof t !== 'string' || !templateIds.includes(t));
-      if (unknown !== undefined) throw new BadRequestException(`${where} : catégorie inconnue`);
+      if (unknown !== undefined) throw new BadRequestException(`${where} : ${types === TYPES ? 'catégorie' : 'épreuve'} inconnue`);
       field.templateIds = [...new Set<string>(f.templateIds)];
     }
     return field;

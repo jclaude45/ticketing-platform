@@ -65,6 +65,8 @@ export const EVENT_TYPES = [
   { value: 'WORSHIP',    label: 'Culte / Gospel'      },
   { value: 'FAIR',       label: 'Salon / Foire'       },
   { value: 'OTHER',      label: 'Autre'               },
+  // Offered once the race screens are in (lot 1d): until then only kept on an existing « Course »
+  { value: 'RACE',       label: 'Course à pied',       later: true },
 ] as const;
 
 export const EVENT_CURRENCIES = [
@@ -82,7 +84,7 @@ export const createEventSchema = z.object({
   description: z.string().min(10, 'La description doit contenir au moins 10 caractères').max(2000).optional().or(z.literal('')),
   /** Artists or speakers, separated by commas (sent as a list) */
   performers: z.string().max(1000, 'Liste trop longue').optional(),
-  type: z.enum(['CONCERT','CONFERENCE','FESTIVAL','SPORT','PARTY','EXHIBITION','THEATER','WORKSHOP','GALA','COMEDY','WORSHIP','FAIR','OTHER']).default('OTHER'),
+  type: z.enum(['CONCERT','CONFERENCE','FESTIVAL','SPORT','PARTY','EXHIBITION','THEATER','WORKSHOP','GALA','COMEDY','WORSHIP','FAIR','OTHER','RACE']).default('OTHER'),
   currency: z.enum(['CDF','USD','EUR','XAF','GBP']).default('USD'),
   /** Who pays ZAYA's 9 % on paid tickets */
   feePayer: z.enum(['ORGANIZER', 'BUYER']).default('ORGANIZER'),

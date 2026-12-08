@@ -108,6 +108,7 @@ class S {
     'EXHIBITION' => _l('Exposition', 'Bolakisi'),
     'WORKSHOP' => _l('Atelier', 'Mosala'),
     'FAIR' => _l('Foire', 'Zando'),
+    'RACE' => _l('Course à pied', 'Kopota mbangu'),
     _ => _l('Autre', 'Mosusu'),
   };
 
