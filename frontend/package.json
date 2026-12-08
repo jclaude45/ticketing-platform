@@ -34,7 +34,7 @@
     "leaflet": "1.9.4",
     "lottie-web": "^5.12.2",
     "lucide-react": "^0.344.0",
-    "next": "15.5.28",
+    "next": "15.5.29",
     "next-themes": "^0.2.1",
     "qrcode.react": "^3.1.0",
     "react": "^18.2.0",
@@ -52,7 +52,8 @@
     "zustand": "^4.5.0"
   },
   "overrides": {
-    "postcss": "$postcss"
+    "postcss": "$postcss",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.22",
