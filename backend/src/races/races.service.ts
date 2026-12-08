@@ -164,7 +164,14 @@ export class RacesService {
       },
       include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
     });
+    await this.syncEventCapacity(eventId);
     return this.raceForOrganizer(race);
+  }
+
+  /** A « Course » holds as many runners as its races: the event's capacity follows them */
+  private async syncEventCapacity(eventId: string) {
+    const { _sum } = await this.prisma.race.aggregate({ where: { eventId }, _sum: { capacity: true } });
+    if (_sum.capacity) await this.prisma.event.update({ where: { id: eventId }, data: { totalCapacity: _sum.capacity } });
   }
 
   async updateRace(eventId: string, raceId: string, userId: string, role: Role, dto: UpdateRaceDto) {
@@ -204,6 +211,7 @@ export class RacesService {
       }
       return tx.race.findUniqueOrThrow({ where: { id: race.id }, include: { priceTiers: { orderBy: { startsAt: 'asc' } } } });
     });
+    if (dto.capacity !== undefined) await this.syncEventCapacity(eventId);
     return this.raceForOrganizer(updated);
   }
 
@@ -230,6 +238,7 @@ export class RacesService {
     if (!deleted.count) {
       throw new ConflictException(`Des coureurs sont déjà inscrits sur « ${race.name} » : elle ne peut plus être supprimée`);
     }
+    await this.syncEventCapacity(eventId);
     return { deleted: true };
   }
 

@@ -244,6 +244,8 @@ export interface EventDraftSummary {
 export interface EventDraftData {
   values: Record<string, any>;
   tariffs: { name: string; price: number; quantity: number; color: string; validDays: string[] }[];
+  /** A « Course »: its races as typed */
+  races?: { name: string; distanceKm: string; startAt: string; capacity: string; price: string }[];
 }
 
 const unwrap = <T,>(res: { data: any }): T => (res.data?.data ?? res.data) as T;

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { Check, ChevronDown, Save, Loader2, Plus, Trash2, Ticket, ImageIcon } from 'lucide-react';
 import { createEventSchema, type CreateEventFormData, type CreateEventFormInput, EVENT_TYPES, EVENT_CURRENCIES } from '@/lib/validations';
@@ -17,6 +17,8 @@ import { daysBetween, shortDay } from '@/components/site/format';
 import { SearchSelect, type SearchOption } from '@/components/common/SearchSelect';
 import { CountryFlag } from '@/components/common/CountryFlag';
 import { PerformersInput, splitNames } from './PerformersInput';
+import { RaceRowsInput, RaceSummary, createRaces, newRaceRow, raceRowsProblem, raceSeats, type RaceRow } from './RaceRowsInput';
+import { racesApi } from '@/lib/races';
 import { useCountries, useCities, countryCodeOf, FREQUENT_COUNTRIES } from '@/hooks/useGeo';
 import { useCityTimeZone } from '@/hooks/useCityTimeZone';
 import { DEFAULT_TIME_ZONE, isoToWall, utcOffsetLabel, wallToIso, zoneCity } from '@/lib/timezone';
@@ -147,9 +149,14 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
   });
 
   // ── Draft (creation only): saved on the server a moment after each change ──
+  // A « Course »: its races instead of ticket tariffs
+  const [races, setRaces] = useState<RaceRow[]>(() =>
+    (draft?.data as any)?.races?.length ? (draft!.data as any).races.map((r: RaceRow) => ({ ...newRaceRow(), ...r })) : [newRaceRow()]);
   const draftIdRef = useRef<string | undefined>(draft?.id);
   const tariffsRef = useRef(tariffs);
   tariffsRef.current = tariffs;
+  const racesRef = useRef(races);
+  racesRef.current = races;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
   // Set once the event is created (or the draft deleted): nothing more to save
@@ -163,6 +170,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
     const data: EventDraftData = {
       values: getValues() as Record<string, any>,
       tariffs: tariffsRef.current.map(({ _key, id, ...t }) => t),
+      races: racesRef.current.map(({ _key, ...r }) => r),
     };
     setDraftState('saving');
     // One save at a time: the first one creates the draft, the next ones update it
@@ -217,7 +225,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
   useEffect(() => {
     if (firstTariffs.current) { firstTariffs.current = false; return; }
     scheduleDraft();
-  }, [tariffs, scheduleDraft]);
+  }, [tariffs, races, scheduleDraft]);
   // Leaving the page with a change not yet saved: save it now
   useEffect(() => () => { if (timerRef.current) saveDraft().catch(() => {}); }, [saveDraft]);
 
@@ -234,6 +242,16 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
 
   const bannerUrl = watch('bannerUrl');
   const eventType = watch('type');
+  const isRace = eventType === 'RACE';
+  // The event holds as many runners as its races
+  useEffect(() => {
+    if (isRace && !isEdit) setValue('totalCapacity', Math.max(1, raceSeats(races)), { shouldValidate: false });
+  }, [isRace, isEdit, races, setValue]);
+  const { data: raceSetup } = useQuery({
+    queryKey: ['race-setup', event?.id],
+    queryFn: () => racesApi.setup(event!.id),
+    enabled: isEdit && !!event?.id && isRace,
+  });
   const currency = watch('currency') ?? 'USD';
   const feePayer = (watch('feePayer' as any) as 'ORGANIZER' | 'BUYER' | undefined) ?? 'ORGANIZER';
 
@@ -262,7 +280,10 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
   const previewVenue = watch('venue');
   const previewCity = watch('city');
   const namedTariffs = tariffs.filter(t => t.name.trim());
-  const minPrice = namedTariffs.length > 0 ? Math.min(...namedTariffs.map(t => Number(t.price) || 0)) : null;
+  const racePrices = races.filter(r => r.name.trim() && r.price !== '').map(r => Number(r.price) || 0);
+  const minPrice = isRace
+    ? (racePrices.length ? Math.min(...racePrices) : null)
+    : namedTariffs.length > 0 ? Math.min(...namedTariffs.map(t => Number(t.price) || 0)) : null;
   // Days of the event (from the dates being typed): tariffs can be limited to some of them
   const eventDayList = daysBetween(watch('startDate'), watch('endDate'));
   const multiDay = eventDayList.length > 1;
@@ -300,6 +321,11 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
   };
 
   const onSubmit = async (data: CreateEventFormData) => {
+    // A new « Course » is created with its races: checked before anything is saved
+    if (isRace && !isEdit) {
+      const problem = raceRowsProblem(races, data.startDate, data.endDate);
+      if (problem) { toast.error(problem); return; }
+    }
     setSaving(true);
     const payload = {
       ...data,
@@ -313,7 +339,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
     try {
       if (isEdit && event) {
         await eventsApi.update(event.id, payload);
-        await syncTariffs(event.id);
+        if (!isRace) await syncTariffs(event.id);
         queryClient.invalidateQueries({ queryKey: ['events'] });
         queryClient.invalidateQueries({ queryKey: ['ticket-templates', event.id] });
         toast.success('Événement mis à jour !');
@@ -327,6 +353,18 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
         await chainRef.current;
         if (draftIdRef.current) await eventDraftsApi.remove(draftIdRef.current).catch(() => {});
         queryClient.invalidateQueries({ queryKey: ['event-drafts'] });
+        if (isRace) {
+          const failed = await createRaces(eventId, races, data.startDate, timeZone);
+          queryClient.invalidateQueries({ queryKey: ['events'], refetchType: 'all' });
+          if (failed.length) {
+            toast.error(`Course créée, mais ${failed.length > 1 ? 'ces épreuves n’ont' : 'cette épreuve n’a'} pas pu être ajoutée${failed.length > 1 ? 's' : ''} : ${failed.join(', ')}. Ajoutez-la ici.`);
+            router.push(`/dashboard/events/${eventId}/course/epreuves`);
+          } else {
+            toast.success('Course créée avec ses épreuves ! Vérifiez les réglages puis publiez-la.');
+            router.push(`/dashboard/events/${eventId}/course`);
+          }
+          return;
+        }
         await syncTariffs(eventId);
         queryClient.invalidateQueries({ queryKey: ['events'], refetchType: 'all' });
         queryClient.invalidateQueries({ queryKey: ['ticket-templates', eventId] });
@@ -452,7 +490,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
             <p className="-mt-2 text-[11px] text-gray-400">Villes et pays : GeoNames (CC BY 4.0).</p>
           </Section>
 
-          <Section n="03" title="Billetterie" desc="Devise, capacité et tarifs proposés au public.">
+          <Section n="03" title={isRace ? 'Inscriptions' : 'Billetterie'} desc={isRace ? 'Devise et épreuves proposées aux coureurs.' : 'Devise, capacité et tarifs proposés au public.'}>
             <Field label="Devise" error={(errors as any).currency?.message} required>
               <SelectField value={currency} onChange={v => setValue('currency' as any, v, { shouldValidate: true })}>
                 {EVENT_CURRENCIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
@@ -462,11 +500,13 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
 
             {/* ZAYA's 9 % on paid tickets: taken from the price or added to it */}
             <Field
-              label="Les 9 % sur les ventes en ligne (billets et boutique)"
-              hint="Sur la totalité du paiement, livraison comprise. Frais de paiement Mobile Money et carte inclus. Rien sur les billets gratuits ni sur les billets que vous imprimez."
+              label={isRace ? 'Les 9 % sur les inscriptions en ligne' : 'Les 9 % sur les ventes en ligne (billets et boutique)'}
+              hint={isRace
+                ? 'Sur le prix de chaque inscription payante. Frais de paiement Mobile Money et carte inclus. Rien sur les épreuves gratuites.'
+                : 'Sur la totalité du paiement, livraison comprise. Frais de paiement Mobile Money et carte inclus. Rien sur les billets gratuits ni sur les billets que vous imprimez.'}
             >
               {(() => {
-                const sample = tariffs.map(t => Number(t.price) || 0).find(p => p > 0) ?? 100;
+                const sample = (isRace ? races.map(r => Number(r.price) || 0) : tariffs.map(t => Number(t.price) || 0)).find(p => p > 0) ?? 100;
                 const fmt = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('fr-FR')} ${currency}`;
                 const options = [
                   { id: 'ORGANIZER' as const, title: 'Je les prends à ma charge', desc: `L’acheteur paie ${fmt(sample)}, vous recevez ${fmt(sample * 0.91)}.` },
@@ -492,6 +532,14 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
               <input type="hidden" {...register('feePayer' as any)} />
             </Field>
 
+            {isRace ? (
+              isEdit && event ? (
+                <RaceSummary eventId={event.id} races={raceSetup?.races ?? []} currency={currency} />
+              ) : (
+                <RaceRowsInput rows={races} onChange={setRaces} currency={currency} eventStart={watch('startDate') ?? ''} inputClass={inputClass} />
+              )
+            ) : (
+            <>
             <Field
               label="Capacité totale"
               error={errors.totalCapacity?.message}
@@ -595,6 +643,8 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
               </button>
               <p className="mt-2 text-xs text-gray-500">Mettez le prix à 0 pour un tarif gratuit. Chaque tarif aura son design dans l&apos;éditeur de billets.</p>
             </div>
+            </>
+            )}
           </Section>
 
           <Section n="04" title="Visuel" desc="L'affiche montrée sur la billetterie et la page de vente.">
