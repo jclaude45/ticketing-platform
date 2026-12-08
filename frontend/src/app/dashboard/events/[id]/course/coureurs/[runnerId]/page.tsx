@@ -1,0 +1,302 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Check, Download, FileText, Loader2, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { money } from '@/components/billing/payout-format';
+import { Pill, dateFr, inputClass } from '@/components/races/race-ui';
+import { apiError, CERTIFICATE_STATUS, racesApi, RUNNER_STATUS, saveBlob, type RunnerDetail } from '@/lib/races';
+import { DEFAULT_TIME_ZONE } from '@/lib/timezone';
+import { formatDrcPhone } from '@/lib/phone';
+import { useEvent } from '@/hooks/useEvents';
+import { cn } from '@/lib/utils';
+
+const DEFERRAL_REASONS: Record<string, string> = { INJURY: 'Blessure', MEDICAL: 'Raison médicale', PREGNANCY: 'Grossesse' };
+
+/** A line of the runner's history, in words */
+function historyLine(h: RunnerDetail['history'][number], currency: string): string {
+  const d = h.data ?? {};
+  switch (h.action) {
+    case 'confirmed': return `Inscription confirmée, dossard n° ${d.bibNumber}`;
+    case 'certificate_sent': return d.previous === 'REJECTED' ? 'Nouveau certificat déposé' : 'Certificat déposé';
+    case 'certificate_approved': return 'Certificat validé';
+    case 'certificate_rejected': return `Certificat refusé : ${d.reason ?? ''}`;
+    case 'certificate_reminder': return `Relance certificat (J-${d.days})`;
+    case 'bib_changed': return `Dossard changé : ${d.from ?? '—'} → ${d.to}`;
+    case 'transfer_started': return `Transfert proposé à ${d.toEmail ?? formatDrcPhone(d.toPhone ?? '')}`;
+    case 'transferred': return `Dossard n° ${d.bibNumber} transmis à ${d.name}`;
+    case 'transferred_from': return `Dossard repris de ${d.previous?.firstName} ${d.previous?.lastName}`;
+    case 'deferral_requested': return `Report demandé (${DEFERRAL_REASONS[d.reason] ?? d.reason})`;
+    case 'deferred': return 'Inscription reportée, place libérée';
+    case 'refunded': return d.amount ? `Remboursé : ${money(d.amount, d.currency ?? currency)}` : 'Remboursé avec sa commande';
+    case 'cancelled': return 'Inscription annulée par l\'organisateur';
+    default: return h.action;
+  }
+}
+
+const ACTOR: Record<string, string> = { customer: 'coureur', organizer: 'organisateur', system: 'ZAYA' };
+
+export default function RunnerPage() {
+  const { id: eventId, runnerId } = useParams<{ id: string; runnerId: string }>();
+  const qc = useQueryClient();
+  const { data: event } = useEvent(eventId);
+  const tz = event?.timeZone ?? DEFAULT_TIME_ZONE;
+  const currency = event?.currency ?? 'USD';
+  const { data: r, isLoading } = useQuery({ queryKey: ['race-runner', eventId, runnerId], queryFn: () => racesApi.runner(eventId, runnerId) });
+
+  const [bib, setBib] = useState('');
+  const [reason, setReason] = useState('');
+  const [refusing, setRefusing] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
+  const [refunding, setRefunding] = useState(false);
+  const [preview, setPreview] = useState<{ url: string; type: string } | null>(null);
+
+  useEffect(() => { if (r) setBib(r.bibNumber ? String(r.bibNumber) : ''); }, [r]);
+  // The certificate is shown from a private blob, released when leaving
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['race-runner', eventId, runnerId] });
+    qc.invalidateQueries({ queryKey: ['race-runners', eventId] });
+    qc.invalidateQueries({ queryKey: ['race-dashboard', eventId] });
+  };
+  const fail = (fallback: string) => (err: unknown) => toast.error(apiError(err, fallback));
+
+  const showCertificate = async () => {
+    try {
+      const blob = await racesApi.file(eventId, runnerId, 'certificate');
+      setPreview({ url: URL.createObjectURL(blob), type: blob.type });
+    } catch {
+      toast.error('Certificat illisible');
+    }
+  };
+  const download = async (kind: string, label: string) => {
+    try {
+      const blob = await racesApi.file(eventId, runnerId, kind);
+      const ext = blob.type === 'application/pdf' ? 'pdf' : blob.type === 'image/png' ? 'png' : 'jpg';
+      saveBlob(blob, `${r?.lastName}-${r?.firstName}-${label}.${ext}`.replace(/\s+/g, '_'));
+    } catch {
+      toast.error('Fichier illisible');
+    }
+  };
+
+  const review = useMutation({
+    mutationFn: (decision: 'APPROVED' | 'REJECTED') => racesApi.reviewCertificate(eventId, runnerId, decision, reason.trim() || undefined),
+    onSuccess: (_, decision) => {
+      toast.success(decision === 'APPROVED' ? 'Certificat validé' : 'Certificat refusé : le coureur est prévenu par e-mail');
+      setRefusing(false); setReason(''); setPreview(null); refresh();
+    },
+    onError: fail('Décision impossible'),
+  });
+  const changeBib = useMutation({
+    mutationFn: () => racesApi.updateRunner(eventId, runnerId, { bibNumber: Number(bib) }),
+    onSuccess: () => { toast.success('Dossard modifié'); refresh(); },
+    onError: fail('Dossard non modifié'),
+  });
+  const cancel = useMutation({
+    mutationFn: () => racesApi.updateRunner(eventId, runnerId, { status: 'CANCELLED' }),
+    onSuccess: () => { toast.success('Inscription annulée : la place est libérée'); refresh(); },
+    onError: fail('Annulation impossible'),
+  });
+  const refund = useMutation({
+    mutationFn: () => racesApi.refundRunner(eventId, r!.paymentId!, runnerId, refundReason.trim() || undefined),
+    onSuccess: (res) => { toast.success(`Remboursement de ${money(res.amount, res.currency)} demandé`); setRefunding(false); refresh(); },
+    onError: fail('Remboursement impossible'),
+  });
+
+  if (isLoading || !r) {
+    return <div className="flex h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>;
+  }
+
+  const confirmed = r.status === 'CONFIRMED';
+  const canRefund = confirmed && !!r.paymentId && r.payment?.status === 'COMPLETED' && r.price > 0 && !r.refund;
+  const age = (() => {
+    const b = new Date(r.birthDate);
+    const n = new Date();
+    return n.getFullYear() - b.getFullYear() - (n < new Date(n.getFullYear(), b.getMonth(), b.getDate()) ? 1 : 0);
+  })();
+  const fileAnswers = r.answers.filter(a => a.type === 'FILE');
+
+  return (
+    <div className="space-y-6 pb-10">
+      <Link href={`/dashboard/events/${eventId}/course/coureurs`} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-black dark:hover:text-white">
+        <ArrowLeft className="h-4 w-4" /> Coureurs
+      </Link>
+
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-200 pb-5 dark:border-gray-800">
+        <div>
+          <p className="text-5xl font-black leading-none tracking-tight text-black dark:text-white">{r.bibNumber ?? '—'}</p>
+          <h1 className="mt-3 text-2xl font-bold text-black dark:text-white">{r.firstName} {r.lastName}</h1>
+          <p className="text-sm text-gray-500">{r.race.name} · {r.tierLabel} {r.price > 0 ? money(r.price, currency) : '(gratuit)'}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Pill cls={RUNNER_STATUS[r.status].cls}>{RUNNER_STATUS[r.status].label}</Pill>
+          <Pill cls={CERTIFICATE_STATUS[r.certificateStatus].cls}>Certificat {CERTIFICATE_STATUS[r.certificateStatus].label.toLowerCase()}</Pill>
+          {r.checkedInAt && <Pill cls="bg-black text-white dark:bg-white dark:text-black">Dossard retiré {dateFr(r.checkedInAt, tz)}</Pill>}
+        </div>
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="space-y-8">
+          <section>
+            <h2 className="mb-3 text-xs uppercase tracking-[0.1em] text-gray-400">Fiche</h2>
+            <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+              {[
+                ['Naissance', `${new Date(r.birthDate).toLocaleDateString('fr-FR', { timeZone: 'UTC' })} (${age} ans)`],
+                ['Sexe', r.sex === 'F' ? 'Femme' : 'Homme'],
+                ['Nationalité', r.nationality],
+                ['Club', r.club ?? '—'],
+                ['Téléphone', formatDrcPhone(r.phone)],
+                ['E-mail', r.email],
+                ['Contact d\'urgence', `${r.emergencyName} · ${formatDrcPhone(r.emergencyPhone)}`],
+                ['T-shirt', r.tshirtSize ?? '—'],
+                ['Commande', r.payment ? `${r.orderRef} · ${r.payment.holderName}` : `${r.orderRef} (gratuite)`],
+              ].map(([k, v]) => (
+                <div key={k} className="min-w-0">
+                  <dt className="text-gray-500">{k}</dt>
+                  <dd className="truncate font-medium text-black dark:text-white">{v}</dd>
+                </div>
+              ))}
+              {r.answers.filter(a => a.type !== 'FILE').map(a => (
+                <div key={a.id} className="min-w-0">
+                  <dt className="text-gray-500">{a.label}</dt>
+                  <dd className="font-medium text-black dark:text-white">{typeof a.value === 'boolean' ? (a.value ? 'Oui' : 'Non') : String(a.value)}</dd>
+                </div>
+              ))}
+            </dl>
+            {fileAnswers.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {fileAnswers.map(a => (
+                  <button key={a.id} type="button" onClick={() => download(`answer-${a.id}`, a.label)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-sm hover:border-black dark:border-gray-700">
+                    <FileText className="h-4 w-4" /> {a.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {r.hasCertificate && (
+            <section>
+              <h2 className="mb-3 text-xs uppercase tracking-[0.1em] text-gray-400">Certificat médical</h2>
+              {r.certificateNote && r.certificateStatus === 'REJECTED' && <p className="mb-3 text-sm text-red-600">Refusé : {r.certificateNote}</p>}
+              {preview ? (
+                <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800">
+                  {preview.type === 'application/pdf'
+                    ? <iframe src={preview.url} title="Certificat médical" className="h-[520px] w-full" />
+                    // eslint-disable-next-line @next/next/no-img-element
+                    : <img src={preview.url} alt="Certificat médical" className="max-h-[520px] w-full object-contain" />}
+                </div>
+              ) : (
+                <button type="button" onClick={showCertificate} className="inline-flex h-10 items-center gap-2 rounded-full border border-gray-200 px-4 text-sm font-medium hover:border-black dark:border-gray-700">
+                  <FileText className="h-4 w-4" /> Voir le certificat
+                </button>
+              )}
+              {r.certificateStatus === 'PENDING' && (
+                <div className="mt-4 space-y-3">
+                  {refusing && (
+                    <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} maxLength={500} autoFocus placeholder="Motif du refus, lu par le coureur (ex. : certificat de plus d'un an)" className={cn(inputClass, 'resize-none')} />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {!refusing && (
+                      <button type="button" disabled={review.isPending} onClick={() => review.mutate('APPROVED')} className="btn-primary h-11 gap-2"><Check className="h-4 w-4" /> Valider</button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={review.isPending || (refusing && !reason.trim())}
+                      onClick={() => (refusing ? review.mutate('REJECTED') : setRefusing(true))}
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-red-300 px-5 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 dark:border-red-800 dark:hover:bg-red-950"
+                    >
+                      <X className="h-4 w-4" /> {refusing ? 'Confirmer le refus' : 'Refuser'}
+                    </button>
+                    {refusing && <button type="button" onClick={() => { setRefusing(false); setReason(''); }} className="h-11 px-3 text-sm text-gray-500">Annuler</button>}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          <section>
+            <h2 className="mb-3 text-xs uppercase tracking-[0.1em] text-gray-400">Historique</h2>
+            <ol className="space-y-3 border-l border-gray-200 pl-4 dark:border-gray-800">
+              {r.history.map(h => (
+                <li key={h.id} className="text-sm">
+                  <p className="font-medium text-black dark:text-white">{historyLine(h, currency)}</p>
+                  <p className="text-xs text-gray-500">{dateFr(h.createdAt, tz)} · {ACTOR[h.actorType] ?? h.actorType}</p>
+                </li>
+              ))}
+            </ol>
+            {r.transferredFromId && (
+              <Link href={`/dashboard/events/${eventId}/course/coureurs/${r.transferredFromId}`} className="mt-3 inline-block text-sm underline underline-offset-4">Voir la fiche de l'ancien titulaire</Link>
+            )}
+            {r.transfers.find(t => t.newParticipantId) && (
+              <Link href={`/dashboard/events/${eventId}/course/coureurs/${r.transfers.find(t => t.newParticipantId)!.newParticipantId}`} className="mt-3 inline-block text-sm underline underline-offset-4">Voir la fiche du repreneur</Link>
+            )}
+            {r.deferral && (
+              <button type="button" onClick={() => download('deferral', 'justificatif-report')} className="mt-3 flex items-center gap-1.5 text-sm underline underline-offset-4">
+                <Download className="h-4 w-4" /> Justificatif du report
+              </button>
+            )}
+          </section>
+        </div>
+
+        <aside className="space-y-6">
+          {confirmed && (
+            <section className="rounded-[18px] border border-gray-200 p-5 dark:border-gray-800">
+              <h2 className="font-bold text-black dark:text-white">Dossard</h2>
+              <p className="mt-1 text-xs text-gray-500">Plage de « {r.race.name} » : {r.race.bibStart}–{r.race.bibEnd}</p>
+              <form className="mt-3 flex gap-2" onSubmit={e => { e.preventDefault(); changeBib.mutate(); }}>
+                <input type="number" min={r.race.bibStart} max={r.race.bibEnd} value={bib} onChange={e => setBib(e.target.value)} className={inputClass} />
+                <button type="submit" disabled={!bib || Number(bib) === r.bibNumber || changeBib.isPending} className="btn-primary h-12 px-4">OK</button>
+              </form>
+            </section>
+          )}
+
+          {r.refund && (
+            <section className="rounded-[18px] border border-gray-200 p-5 text-sm dark:border-gray-800">
+              <h2 className="font-bold text-black dark:text-white">Remboursement</h2>
+              <p className="mt-1 text-gray-500">
+                {money(r.refund.amount, r.refund.currency)} · {r.refund.status === 'PAID' ? `versé le ${dateFr(r.refund.paidAt, tz, false)}` : 'virement en cours par ZAYA'}
+              </p>
+            </section>
+          )}
+
+          {confirmed && (
+            <section className="space-y-3 rounded-[18px] border border-gray-200 p-5 dark:border-gray-800">
+              <h2 className="font-bold text-black dark:text-white">Inscription</h2>
+              {canRefund && !refunding && (
+                <button type="button" onClick={() => setRefunding(true)} className="h-11 w-full rounded-full border border-gray-200 text-sm font-semibold hover:border-black dark:border-gray-700">
+                  Rembourser ce coureur
+                </button>
+              )}
+              {refunding && (
+                <form className="space-y-2" onSubmit={e => { e.preventDefault(); refund.mutate(); }}>
+                  <p className="text-xs text-gray-500">
+                    L'acheteur récupère ce qu'il a payé pour ce coureur. Le coureur perd sa place et son dossard ; les autres inscriptions de la commande restent. Le virement est fait par ZAYA, les frais de 9 % restent dus.
+                  </p>
+                  <textarea value={refundReason} onChange={e => setRefundReason(e.target.value)} rows={2} placeholder="Motif (facultatif)" className={cn(inputClass, 'resize-none')} />
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={refund.isPending} className="btn-primary h-11 flex-1 gap-2">{refund.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Confirmer</button>
+                    <button type="button" onClick={() => setRefunding(false)} className="h-11 px-3 text-sm text-gray-500">Annuler</button>
+                  </div>
+                </form>
+              )}
+              {!refunding && (
+                <button
+                  type="button"
+                  disabled={cancel.isPending}
+                  onClick={() => confirm(`Annuler l'inscription de ${r.firstName} ${r.lastName} ? La place sera libérée, sans remboursement.`) && cancel.mutate()}
+                  className="h-11 w-full rounded-full text-sm font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
+                >
+                  Annuler l'inscription
+                </button>
+              )}
+            </section>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

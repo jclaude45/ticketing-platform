@@ -349,7 +349,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
 
             <Field label="Type d'événement" error={errors.type?.message} required>
               <SelectField value={eventType ?? 'OTHER'} onChange={v => setValue('type', v as any, { shouldValidate: true })}>
-                {EVENT_TYPES.filter(t => !('later' in t) || t.value === eventType).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                {EVENT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
               </SelectField>
               <input type="hidden" {...register('type')} />
             </Field>

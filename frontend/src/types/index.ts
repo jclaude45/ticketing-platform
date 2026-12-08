@@ -68,6 +68,9 @@ export interface Event {
   country: string;
   startDate: string;
   endDate: string;
+  /** IANA zone of the event's city: its times are typed and shown there */
+  timeZone?: string;
+  currency?: string;
   totalCapacity: number;
   status: EventStatus;
   bannerUrl?: string;

@@ -1,0 +1,131 @@
+import { apiClient } from '@/lib/api';
+
+/** « Course » events: races, price tiers, rules and runners (organizer side) */
+
+export type Surface = 'ROAD' | 'TRAIL' | 'MIXED';
+export type RunnerStatus = 'PENDING_PAYMENT' | 'CONFIRMED' | 'TRANSFERRED' | 'DEFERRED' | 'CANCELLED';
+export type CertificateStatus = 'TO_PROVIDE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+export type RaceFieldType = 'CHOICE' | 'TEXT' | 'YESNO' | 'DATE' | 'FILE';
+
+export interface PriceTier { id?: string; label: string; amount: number; startsAt: string; endsAt: string; active?: boolean }
+
+export interface Race {
+  id: string; name: string; distanceKm: number; surface: Surface; startAt: string; capacity: number;
+  minAge: number | null; position: number; bibStart: number; bibEnd: number; taken: number; priceTiers: PriceTier[];
+}
+
+export interface RaceField {
+  id: string; type: RaceFieldType; label: string; help?: string | null; required: boolean;
+  options?: { id: string; label: string; limit?: number | null }[];
+  /** Races the question is asked on; empty = all */
+  templateIds?: string[];
+}
+
+export interface RaceSettings {
+  certificateRequired: boolean; certificateDeadline: string | null;
+  transferDeadline: string | null; transferFee: number | null;
+  deferralDeadline: string | null; deferralFee: number | null;
+  refundPolicy: string | null; refundDeadline: string | null;
+  rules: string | null; tshirtSizes: string[]; customFields: RaceField[]; maxFreePerOrder: number;
+}
+
+export interface RaceSetup { currency: string; settings: RaceSettings; races: Race[] }
+
+export interface RaceDashboard {
+  currency: string;
+  races: {
+    id: string; name: string; capacity: number; confirmed: number; pendingPayment: number; deferred: number;
+    available: number; heldForWaitlist: number; waitlist: number; pickedUp: number;
+  }[];
+  certificates: Partial<Record<CertificateStatus, number>>;
+  takings: { gross: number; net: number; refundedRunners: number };
+}
+
+export interface RunnerRow {
+  id: string; bibNumber: number | null; firstName: string; lastName: string; sex: string; birthDate: string;
+  nationality: string; club: string | null; phone: string; email: string; tshirtSize: string | null;
+  race: { id: string; name: string }; status: RunnerStatus; certificateStatus: CertificateStatus;
+  checkedInAt: string | null; orderRef: string;
+}
+
+export interface RunnerDetail extends Omit<RunnerRow, 'race'> {
+  eventId: string; raceId: string; paymentId: string | null; price: number; tierLabel: string;
+  emergencyName: string; emergencyPhone: string; confirmedAt: string | null; createdAt: string;
+  certificateNote: string | null; certificateUploadedAt: string | null; hasCertificate: boolean;
+  transferredFromId: string | null;
+  race: { id: string; name: string; bibStart: number; bibEnd: number };
+  history: { id: string; action: string; data: any; actorType: string; createdAt: string }[];
+  transfers: { id: string; status: string; toEmail: string | null; toPhone: string | null; fee: number; createdAt: string; completedAt: string | null; newParticipantId: string | null }[];
+  deferral: { reason: string; status: string; fee: number; createdAt: string; completedAt: string | null } | null;
+  refund: { amount: number; currency: string; status: string; requestedAt: string; paidAt: string | null } | null;
+  payment: { reference: string; status: string; paymentMethod: string; holderName: string; holderPhone: string | null } | null;
+  answers: { id: string; label: string; type: RaceFieldType; value: string | boolean }[];
+}
+
+export interface RunnerFilters {
+  raceId?: string; status?: RunnerStatus; certificate?: CertificateStatus; pickedUp?: 'yes' | 'no'; q?: string; page?: number;
+}
+
+const unwrap = <T>(res: { data: any }): T => (res.data?.data ?? res.data) as T;
+
+export const racesApi = {
+  setup: async (eventId: string) => unwrap<RaceSetup>(await apiClient.get(`/events/${eventId}/race`)),
+  saveSettings: async (eventId: string, s: Partial<RaceSettings>) => unwrap<RaceSettings>(await apiClient.put(`/events/${eventId}/race/settings`, s)),
+  createRace: async (eventId: string, r: Omit<Race, 'id' | 'taken' | 'position'> & { position?: number }) =>
+    unwrap<Race>(await apiClient.post(`/events/${eventId}/race/races`, r)),
+  updateRace: async (eventId: string, raceId: string, r: Partial<Race>) => unwrap<Race>(await apiClient.patch(`/events/${eventId}/race/races/${raceId}`, r)),
+  replaceTiers: async (eventId: string, raceId: string, priceTiers: PriceTier[]) =>
+    unwrap<Race>(await apiClient.put(`/events/${eventId}/race/races/${raceId}/price-tiers`, { priceTiers })),
+  deleteRace: async (eventId: string, raceId: string) => unwrap(await apiClient.delete(`/events/${eventId}/race/races/${raceId}`)),
+
+  dashboard: async (eventId: string) => unwrap<RaceDashboard>(await apiClient.get(`/events/${eventId}/race/dashboard`)),
+  runners: async (eventId: string, f: RunnerFilters) =>
+    unwrap<{ data: RunnerRow[]; meta: { total: number; page: number; totalPages: number } }>(
+      await apiClient.get(`/events/${eventId}/race/runners`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined && v !== '')) }),
+    ),
+  runner: async (eventId: string, id: string) => unwrap<RunnerDetail>(await apiClient.get(`/events/${eventId}/race/runners/${id}`)),
+  updateRunner: async (eventId: string, id: string, body: { bibNumber?: number; status?: 'CANCELLED' }) =>
+    unwrap<RunnerDetail>(await apiClient.patch(`/events/${eventId}/race/runners/${id}`, body)),
+  reviewCertificate: async (eventId: string, id: string, decision: 'APPROVED' | 'REJECTED', reason?: string) =>
+    unwrap(await apiClient.patch(`/events/${eventId}/race/runners/${id}/certificate`, { decision, reason })),
+  refundRunner: async (eventId: string, paymentId: string, id: string, reason?: string) =>
+    unwrap<{ amount: number; currency: string }>(await apiClient.post(`/events/${eventId}/orders/${paymentId}/runners/${id}/refund`, { reason })),
+  /** A private file as a blob (the route checks the organizer's access) */
+  file: async (eventId: string, id: string, kind: string) =>
+    (await apiClient.get(`/events/${eventId}/race/runners/${id}/files/${kind}`, { responseType: 'blob' })).data as Blob,
+  timingCsv: async (eventId: string) =>
+    (await apiClient.get(`/events/${eventId}/race/runners/export/timing.csv`, { responseType: 'blob' })).data as Blob,
+};
+
+export const SURFACE_LABELS: Record<Surface, string> = { ROAD: 'Route', TRAIL: 'Trail', MIXED: 'Mixte' };
+
+export const RUNNER_STATUS: Record<RunnerStatus, { label: string; cls: string }> = {
+  CONFIRMED: { label: 'Confirmé', cls: 'bg-black text-white dark:bg-white dark:text-black' },
+  PENDING_PAYMENT: { label: 'Paiement en cours', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300' },
+  TRANSFERRED: { label: 'Transféré', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300' },
+  DEFERRED: { label: 'Reporté', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300' },
+  CANCELLED: { label: 'Annulé', cls: 'bg-gray-100 text-gray-500 line-through dark:bg-gray-800' },
+};
+
+export const CERTIFICATE_STATUS: Record<CertificateStatus, { label: string; cls: string }> = {
+  TO_PROVIDE: { label: 'À fournir', cls: 'border border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300' },
+  PENDING: { label: 'À vérifier', cls: 'bg-[#FFDD00] text-black' },
+  APPROVED: { label: 'Validé', cls: 'bg-black text-white dark:bg-white dark:text-black' },
+  REJECTED: { label: 'Refusé', cls: 'border border-red-300 text-red-600 dark:border-red-800 dark:text-red-400' },
+};
+
+/** Saves a blob under a name (CSV export, a runner's file) */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/** The API's message of a failed call */
+export const apiError = (err: any, fallback: string) => {
+  const m = err?.response?.data?.message;
+  return Array.isArray(m) ? m[0] : m ?? fallback;
+};

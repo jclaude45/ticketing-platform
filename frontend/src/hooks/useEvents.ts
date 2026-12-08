@@ -62,7 +62,9 @@ export function useCreateEvent() {
       // so fresh data is already in cache when the user navigates back to events.
       queryClient.invalidateQueries({ queryKey: ['events'], refetchType: 'all' });
       toast.success('Event created successfully!');
-      router.push(`/dashboard/events/${res.data.data.id}`);
+      // A new running race starts with its races to set up
+      const created = res.data.data;
+      router.push(`/dashboard/events/${created.id}${created.type === 'RACE' ? '/course/epreuves' : ''}`);
     },
     onError: (error: any) => {
       if (error?.response?.status !== 403) {

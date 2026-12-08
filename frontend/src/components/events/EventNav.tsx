@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
 import {
-  ArrowLeft, BarChart3, FolderKanban, LayoutGrid, Lock, Mail, Send, ShoppingBag, Ticket, Users, Receipt } from 'lucide-react';
+  ArrowLeft, BarChart3, Flag, FolderKanban, LayoutGrid, Lock, Mail, Send, ShoppingBag, Ticket, Users, Receipt } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEventAccess, EVENT_STATUS_LABELS } from '@/hooks/useEventAccess';
 
@@ -37,6 +37,8 @@ export function EventNav() {
       ]
     : [
         { label: 'Aperçu', path: '', icon: LayoutGrid },
+        // A running race: races, rules and runners
+        ...(event?.type === 'RACE' ? [{ label: 'Course', path: '/course', icon: Flag }] : []),
         { label: 'Billets', path: '/tickets', icon: Ticket },
         { label: 'Ventes', path: '/orders', icon: Receipt },
         { label: 'Invitations', path: '/invitations', icon: Send },
