@@ -16,6 +16,7 @@ const LANDING_LINKS: NavLink[] = [
   { label: 'Services', href: '/services' },
   { label: 'Tarifs', href: '/tarifs' },
   { label: 'Nos événements', href: '/billetterie' },
+  { label: 'Courses', href: '/courses' },
   { label: 'Contact', href: '/#contact' },
 ];
 

@@ -20,7 +20,9 @@ export class SecurityMiddleware implements NestMiddleware {
     const suspiciousPatterns = [
       /<script/i,
       /javascript:/i,
-      /on\w+\s*=/i,
+      // An HTML event attribute (onerror=, onload=): a word starting with « on », so month=,
+      // location= or duration= in a query are not taken for one
+      /\bon\w+\s*=/i,
       /union\s+select/i,
       /drop\s+table/i,
       /exec\s*\(/i,

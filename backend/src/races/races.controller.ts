@@ -121,6 +121,32 @@ export class PublicRacesController {
   }
 }
 
+/** Public: the « Courses » section of zaya.live. */
+@ApiTags('Public Ticketing')
+@Controller('public/races')
+export class PublicRaceSearchController {
+  constructor(private readonly races: RacesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Upcoming races filtered by distance, surface, month (YYYY-MM) and city, by date' })
+  search(
+    @Query('distance') distance?: string,
+    @Query('surface') surface?: string,
+    @Query('month') month?: string,
+    @Query('city') city?: string,
+    @Query('ids') ids?: string,
+  ) {
+    return this.races.search({
+      distance: distance || undefined,
+      surface: surface || undefined,
+      month: /^\d{4}-\d{2}$/.test(month ?? '') ? month : undefined,
+      city: city?.trim() || undefined,
+      // The visitor's favourites (kept on their device)
+      ids: ids ? ids.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100) : undefined,
+    });
+  }
+}
+
 /** Runner (a ZAYA account signed in by SMS code): registration and « Mes inscriptions ». */
 @ApiTags('Races')
 @UseGuards(CustomerGuard)
