@@ -39,6 +39,7 @@ import { InvitationsModule } from './invitations/invitations.module';
 import { AccountModule } from './account/account.module';
 import { AudienceModule } from './audience/audience.module';
 import { ShopModule } from './shop/shop.module';
+import { RacesModule } from './races/races.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentModule } from './payment/payment.module';
 
@@ -99,6 +100,7 @@ import { SecurityMiddleware } from './common/middleware/security.middleware';
     AccountModule,
     AudienceModule,
     ShopModule,
+    RacesModule,
     NotificationsModule,
     PaymentModule,
     BillingModule,

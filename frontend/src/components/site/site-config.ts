@@ -35,4 +35,5 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   WORSHIP: 'Culte & gospel',
   FAIR: 'Salon',
   OTHER: 'Événement',
+  RACE: 'Course',
 };

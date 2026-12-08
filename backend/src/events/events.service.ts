@@ -16,7 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../storage/storage.service';
 import { CreateEventDto } from './dto/create-event.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
-import { EventStatus, Role } from '@prisma/client';
+import { EventStatus, EventType, Role } from '@prisma/client';
 import { MAX_IMAGE_PIXELS } from '../common/image-limits';
 const sharp: typeof import('sharp').default = require('sharp');
 
@@ -232,6 +232,19 @@ export class EventsService implements OnApplicationBootstrap {
 
     if (dto.startDate && dto.endDate && new Date(dto.endDate) <= new Date(dto.startDate)) {
       throw new BadRequestException('End date must be after start date');
+    }
+    // A « Course » keeps its races: not turned into another type, and its dates keep every start
+    if (event.type === EventType.RACE && (dto.type || dto.startDate || dto.endDate)) {
+      const races = await this.prisma.race.findMany({ where: { eventId: id }, select: { name: true, startAt: true } });
+      if (races.length && dto.type && dto.type !== EventType.RACE) {
+        throw new BadRequestException('Cet événement a des épreuves : supprimez-les avant de changer son type');
+      }
+      const start = dto.startDate ? new Date(dto.startDate) : event.startDate;
+      const end = dto.endDate ? new Date(dto.endDate) : event.endDate;
+      const outside = races.find((r) => r.startAt < start || r.startAt > end);
+      if (outside) {
+        throw new BadRequestException(`Le départ de « ${outside.name} » doit rester pendant l'événement : modifiez l'épreuve d'abord`);
+      }
     }
     const bannerUrl = await this.storeBanner(dto.bannerUrl);
 

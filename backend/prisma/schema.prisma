@@ -77,6 +77,14 @@ enum EventType {
   WORSHIP
   FAIR
   OTHER
+  /// Running race (marathon, 10 km...): runners register to races, get a bib, then a result
+  RACE
+}
+
+enum RaceSurface {
+  ROAD
+  TRAIL
+  MIXED
 }
 
 enum ScanResult {
@@ -227,6 +235,80 @@ model Event {
   payouts            Payout[]
   guestForm          GuestForm?
   guestResponses     GuestResponse[]
+  races              Race[]
+  raceSettings       RaceSettings?
+}
+
+/// A race of a « Course » event (42 km, 21 km, 10 km...): its own places, price tiers,
+/// minimum age and bib range. Prices are in the event's currency.
+model Race {
+  id             String      @id @default(uuid())
+  eventId        String
+  name           String
+  distanceKm     Decimal     @db.Decimal(6, 3)
+  surface        RaceSurface @default(ROAD)
+  startAt        DateTime
+  capacity       Int
+  /// Places not taken yet (held by an order being paid, or confirmed): taken and given back
+  /// in one update, as the tickets' availableCount, so the last place is never sold twice
+  availableCount Int
+  /// Age the runner must have on the race day, from their birth date
+  minAge         Int?
+  /// Bibs given to this race's runners; ranges of an event's races never overlap
+  bibStart       Int
+  bibEnd         Int
+  position       Int         @default(0)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  event      Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  priceTiers RacePriceTier[]
+
+  @@index([eventId])
+}
+
+/// A dated price of a race (« Early bird » until 31 January, then the normal price): the one
+/// active when the order is made applies. Tiers of a race never overlap; 0 = free.
+model RacePriceTier {
+  id        String   @id @default(uuid())
+  raceId    String
+  label     String
+  amount    Decimal  @db.Decimal(10, 2)
+  startsAt  DateTime
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+
+  race Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
+
+  @@index([raceId])
+}
+
+/// Rules of a « Course » event, shown before buying: medical certificate, transfer, deferral,
+/// refund, t-shirt sizes and the organizer's own questions
+model RaceSettings {
+  eventId             String    @id
+  certificateRequired Boolean   @default(false)
+  certificateDeadline DateTime?
+  /// Transfer to another runner: allowed until this date (null: not allowed), for this fee
+  transferDeadline    DateTime?
+  transferFee         Decimal?  @db.Decimal(10, 2)
+  /// Deferral (injury, medical reason, pregnancy): allowed until this date (null: not allowed)
+  deferralDeadline    DateTime?
+  deferralFee         Decimal?  @db.Decimal(10, 2)
+  refundPolicy        String?
+  /// Refunds possible until this date (the organizer triggers them)
+  refundDeadline      DateTime?
+  /// The race rules the runner accepts (text or link)
+  rules               String?
+  tshirtSizes         String[]  @default([])
+  /// Organizer's questions: same shape as the invitations' form (id, type, label, required,
+  /// options, races asked to), with DATE and FILE added
+  customFields        Json      @default("[]")
+  /// Free registrations one order may hold (a club registering its runners)
+  maxFreePerOrder     Int       @default(10)
+  updatedAt           DateTime  @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }
 
 model TeamMember {

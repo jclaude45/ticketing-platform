@@ -1,0 +1,313 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventType, Prisma, Role } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { cleanFields, RACE_FIELD_TYPES } from '../invitations/guest-form';
+import { buyerUnitPrice } from '../billing/pricing';
+import { activeTier, checkBibRange, checkTiers, nextTier } from './race-rules';
+import { CreateRaceDto, PriceTierDto, RaceSettingsDto, UpdateRaceDto } from './dto/race.dto';
+
+type Tx = Prisma.TransactionClient;
+
+const tierRow = (t: { label: string; amount: Prisma.Decimal | number; startsAt: Date; endsAt: Date }) => ({
+  label: t.label, amount: Number(t.amount), startsAt: t.startsAt, endsAt: t.endsAt,
+});
+
+/**
+ * « Course » events: the organizer sets the races (places, price tiers, minimum age, bib
+ * range) and the rules shown before buying (certificate, transfer, deferral, refund...);
+ * the public site reads the races with today's price and the places left.
+ */
+@Injectable()
+export class RacesService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async assertRaceEvent(eventId: string, userId: string, role: Role) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, organizerId: true, type: true, currency: true, startDate: true, endDate: true },
+    });
+    if (!event) throw new NotFoundException('Événement introuvable');
+    if (role !== Role.ADMIN && role !== Role.SUPER_ADMIN && event.organizerId !== userId) {
+      throw new ForbiddenException('Accès refusé');
+    }
+    if (event.type !== EventType.RACE) {
+      throw new BadRequestException('Les épreuves se règlent sur un événement de type « Course »');
+    }
+    return event;
+  }
+
+  // ─── Organizer ──────────────────────────────────────────────────────────────
+
+  /** Rules and races of the event, with the places taken on each race */
+  async getForOrganizer(eventId: string, userId: string, role: Role) {
+    const event = await this.assertRaceEvent(eventId, userId, role);
+    const [settings, races] = await Promise.all([
+      this.prisma.raceSettings.findUnique({ where: { eventId } }),
+      this.prisma.race.findMany({
+        where: { eventId },
+        include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
+        orderBy: [{ position: 'asc' }, { startAt: 'asc' }],
+      }),
+    ]);
+    return {
+      currency: event.currency,
+      settings: this.settingsOut(settings),
+      races: races.map((r) => this.raceForOrganizer(r)),
+    };
+  }
+
+  async saveSettings(eventId: string, userId: string, role: Role, dto: RaceSettingsDto) {
+    const event = await this.assertRaceEvent(eventId, userId, role);
+    const races = await this.prisma.race.findMany({ where: { eventId }, select: { id: true } });
+
+    const date = (v: string | null | undefined, what: string) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const d = new Date(v);
+      if (d > event.endDate) throw new BadRequestException(`${what} : au plus tard à la fin de l'événement`);
+      return d;
+    };
+    const fee = (v: number | null | undefined) => {
+      if (v === undefined || v === null) return v;
+      if (event.currency === 'CDF' && !Number.isInteger(v)) throw new BadRequestException('Frais en francs entiers');
+      return new Prisma.Decimal(v);
+    };
+    const sizes = dto.tshirtSizes?.map((s) => s.trim()).filter(Boolean);
+    if (sizes && new Set(sizes.map((s) => s.toUpperCase())).size !== sizes.length) {
+      throw new BadRequestException('Tailles de t-shirt : chaque taille une seule fois');
+    }
+
+    const data = {
+      certificateRequired: dto.certificateRequired,
+      certificateDeadline: date(dto.certificateDeadline, 'Date limite du certificat'),
+      transferDeadline: date(dto.transferDeadline, 'Date limite de transfert'),
+      transferFee: fee(dto.transferFee),
+      deferralDeadline: date(dto.deferralDeadline, 'Date limite de report'),
+      deferralFee: fee(dto.deferralFee),
+      refundPolicy: dto.refundPolicy === undefined ? undefined : dto.refundPolicy?.trim() || null,
+      refundDeadline: date(dto.refundDeadline, 'Date limite de remboursement'),
+      rules: dto.rules === undefined ? undefined : dto.rules?.trim() || null,
+      tshirtSizes: sizes,
+      customFields: dto.customFields === undefined
+        ? undefined
+        : (cleanFields(dto.customFields, races.map((r) => r.id), RACE_FIELD_TYPES) as unknown as Prisma.InputJsonValue),
+      maxFreePerOrder: dto.maxFreePerOrder,
+    };
+    const saved = await this.prisma.raceSettings.upsert({
+      where: { eventId },
+      create: { eventId, ...data },
+      update: data,
+    });
+    return this.settingsOut(saved);
+  }
+
+  async createRace(eventId: string, userId: string, role: Role, dto: CreateRaceDto) {
+    const event = await this.assertRaceEvent(eventId, userId, role);
+    const startAt = this.raceStart(dto.startAt, event);
+    const tiers = checkTiers(this.tiersIn(dto.priceTiers), startAt, event.currency);
+    const others = await this.prisma.race.findMany({ where: { eventId }, select: { id: true, name: true, bibStart: true, bibEnd: true } });
+    if (others.length >= 20) throw new BadRequestException('20 épreuves au plus par événement');
+    checkBibRange({ name: dto.name, bibStart: dto.bibStart, bibEnd: dto.bibEnd }, dto.capacity, others);
+
+    const race = await this.prisma.race.create({
+      data: {
+        eventId,
+        name: dto.name.trim(),
+        distanceKm: new Prisma.Decimal(dto.distanceKm),
+        surface: dto.surface,
+        startAt,
+        capacity: dto.capacity,
+        availableCount: dto.capacity,
+        minAge: dto.minAge ?? null,
+        bibStart: dto.bibStart,
+        bibEnd: dto.bibEnd,
+        position: dto.position ?? others.length,
+        priceTiers: { create: tiers.map((t) => ({ ...t, amount: new Prisma.Decimal(t.amount) })) },
+      },
+      include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
+    });
+    return this.raceForOrganizer(race);
+  }
+
+  async updateRace(eventId: string, raceId: string, userId: string, role: Role, dto: UpdateRaceDto) {
+    const event = await this.assertRaceEvent(eventId, userId, role);
+    const race = await this.findRace(eventId, raceId);
+
+    const startAt = dto.startAt ? this.raceStart(dto.startAt, event) : race.startAt;
+    if (dto.startAt) checkTiers(race.priceTiers.map(tierRow), startAt, event.currency);
+    const capacity = dto.capacity ?? race.capacity;
+    const range = { id: race.id, name: dto.name ?? race.name, bibStart: dto.bibStart ?? race.bibStart, bibEnd: dto.bibEnd ?? race.bibEnd };
+    const others = await this.prisma.race.findMany({ where: { eventId }, select: { id: true, name: true, bibStart: true, bibEnd: true } });
+    checkBibRange(range, capacity, others);
+
+    // Places already taken (orders being paid, registrations) stay taken: the capacity moves
+    // the free places only, in the same update as the orders taking them
+    const delta = capacity - race.capacity;
+    const updated = await this.prisma.$transaction(async (tx: Tx) => {
+      const moved = await tx.race.updateMany({
+        where: { id: race.id, ...(delta < 0 ? { availableCount: { gte: -delta } } : {}) },
+        data: {
+          name: dto.name?.trim(),
+          distanceKm: dto.distanceKm === undefined ? undefined : new Prisma.Decimal(dto.distanceKm),
+          surface: dto.surface,
+          startAt,
+          capacity,
+          availableCount: { increment: delta },
+          minAge: dto.minAge === undefined ? undefined : dto.minAge,
+          bibStart: range.bibStart,
+          bibEnd: range.bibEnd,
+          position: dto.position,
+        },
+      });
+      if (!moved.count) {
+        const now = await tx.race.findUnique({ where: { id: race.id }, select: { capacity: true, availableCount: true } });
+        const taken = now ? now.capacity - now.availableCount : 0;
+        throw new ConflictException(`${taken} place(s) déjà prise(s) sur « ${race.name} » : le quota ne peut pas descendre sous ${taken}`);
+      }
+      return tx.race.findUniqueOrThrow({ where: { id: race.id }, include: { priceTiers: { orderBy: { startsAt: 'asc' } } } });
+    });
+    return this.raceForOrganizer(updated);
+  }
+
+  async replaceTiers(eventId: string, raceId: string, userId: string, role: Role, priceTiers: PriceTierDto[]) {
+    const event = await this.assertRaceEvent(eventId, userId, role);
+    const race = await this.findRace(eventId, raceId);
+    const tiers = checkTiers(this.tiersIn(priceTiers), race.startAt, event.currency);
+    // A price paid stays on its order: replacing the tiers never changes what was charged
+    await this.prisma.$transaction([
+      this.prisma.racePriceTier.deleteMany({ where: { raceId } }),
+      this.prisma.racePriceTier.createMany({
+        data: tiers.map((t) => ({ raceId, ...t, amount: new Prisma.Decimal(t.amount) })),
+      }),
+    ]);
+    const updated = await this.prisma.race.findUniqueOrThrow({ where: { id: raceId }, include: { priceTiers: { orderBy: { startsAt: 'asc' } } } });
+    return this.raceForOrganizer(updated);
+  }
+
+  async deleteRace(eventId: string, raceId: string, userId: string, role: Role) {
+    await this.assertRaceEvent(eventId, userId, role);
+    const race = await this.findRace(eventId, raceId);
+    // Only while no place is taken, in the same statement as an order that would take one
+    const deleted = await this.prisma.race.deleteMany({ where: { id: race.id, availableCount: race.capacity, capacity: race.capacity } });
+    if (!deleted.count) {
+      throw new ConflictException(`Des coureurs sont déjà inscrits sur « ${race.name} » : elle ne peut plus être supprimée`);
+    }
+    return { deleted: true };
+  }
+
+  // ─── Public ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Races of a published « Course »: today's price (with ZAYA's fee when the buyer pays it),
+   * the places left and the next tier, and the conditions shown before buying.
+   */
+  async getPublic(eventId: string, at = new Date()) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, type: true, status: true, endDate: true, showAfterEnd: true, currency: true, feePayer: true },
+    });
+    const ended = !!event && event.endDate < at;
+    const visible = !!event && (event.status === 'PUBLISHED' || (ended && event.status === 'COMPLETED'))
+      && (!ended || event.showAfterEnd) && event.type === EventType.RACE;
+    if (!visible) throw new NotFoundException('Cette course n\'est pas disponible');
+
+    const [settings, races] = await Promise.all([
+      this.prisma.raceSettings.findUnique({ where: { eventId } }),
+      this.prisma.race.findMany({
+        where: { eventId },
+        include: { priceTiers: true },
+        orderBy: [{ position: 'asc' }, { startAt: 'asc' }],
+      }),
+    ]);
+    const s = this.settingsOut(settings);
+    const price = (amount: number) => buyerUnitPrice(amount, event.feePayer, event.currency);
+
+    return {
+      currency: event.currency,
+      races: races.map((r) => {
+        const tiers = r.priceTiers.map(tierRow);
+        const current = event.status === 'PUBLISHED' && r.startAt > at ? activeTier(tiers, at) : null;
+        const next = r.startAt > at ? nextTier(tiers, at) : null;
+        return {
+          ...this.raceOut(r),
+          placesLeft: r.availableCount,
+          full: r.availableCount <= 0,
+          // No active tier: registrations not open yet, or closed
+          open: !!current && r.availableCount > 0,
+          price: current ? { label: current.label, amount: price(current.amount), free: current.amount === 0, until: current.endsAt } : null,
+          nextPrice: next ? { label: next.label, amount: price(next.amount), from: next.startsAt } : null,
+        };
+      }),
+      conditions: {
+        certificate: { required: s.certificateRequired, deadline: s.certificateDeadline },
+        transfer: { allowed: !!s.transferDeadline && s.transferDeadline > at, deadline: s.transferDeadline, fee: s.transferFee },
+        deferral: { allowed: !!s.deferralDeadline && s.deferralDeadline > at, deadline: s.deferralDeadline, fee: s.deferralFee },
+        refund: { policy: s.refundPolicy, deadline: s.refundDeadline },
+      },
+      rules: s.rules,
+      tshirtSizes: s.tshirtSizes,
+      customFields: s.customFields,
+      maxFreePerOrder: s.maxFreePerOrder,
+    };
+  }
+
+  // ─── Helpers ────────────────────────────────────────────────────────────────
+
+  private async findRace(eventId: string, raceId: string) {
+    const race = await this.prisma.race.findFirst({
+      where: { id: raceId, eventId },
+      include: { priceTiers: { orderBy: { startsAt: 'asc' } } },
+    });
+    if (!race) throw new NotFoundException('Épreuve introuvable');
+    return race;
+  }
+
+  /** A race starts during its event */
+  private raceStart(value: string, event: { startDate: Date; endDate: Date }) {
+    const d = new Date(value);
+    if (d < event.startDate || d > event.endDate) {
+      throw new BadRequestException('Le départ de l\'épreuve doit être pendant l\'événement (entre son début et sa fin)');
+    }
+    return d;
+  }
+
+  private tiersIn(tiers: PriceTierDto[]) {
+    return tiers.map((t) => ({ label: t.label.trim(), amount: t.amount, startsAt: new Date(t.startsAt), endsAt: new Date(t.endsAt) }));
+  }
+
+  private raceOut(r: { id: string; name: string; distanceKm: Prisma.Decimal; surface: string; startAt: Date; capacity: number; minAge: number | null; position: number }) {
+    return {
+      id: r.id, name: r.name, distanceKm: Number(r.distanceKm), surface: r.surface,
+      startAt: r.startAt, capacity: r.capacity, minAge: r.minAge, position: r.position,
+    };
+  }
+
+  private raceForOrganizer(r: any) {
+    const now = new Date();
+    return {
+      ...this.raceOut(r),
+      bibStart: r.bibStart,
+      bibEnd: r.bibEnd,
+      taken: r.capacity - r.availableCount,
+      priceTiers: r.priceTiers.map((t: any) => ({ id: t.id, ...tierRow(t), active: activeTier([tierRow(t)], now) !== null })),
+    };
+  }
+
+  /** Settings as numbers and dates; the defaults when the organizer has not saved any yet */
+  private settingsOut(s: Awaited<ReturnType<PrismaService['raceSettings']['findUnique']>>) {
+    return {
+      certificateRequired: s?.certificateRequired ?? false,
+      certificateDeadline: s?.certificateDeadline ?? null,
+      transferDeadline: s?.transferDeadline ?? null,
+      transferFee: s?.transferFee != null ? Number(s.transferFee) : null,
+      deferralDeadline: s?.deferralDeadline ?? null,
+      deferralFee: s?.deferralFee != null ? Number(s.deferralFee) : null,
+      refundPolicy: s?.refundPolicy ?? null,
+      refundDeadline: s?.refundDeadline ?? null,
+      rules: s?.rules ?? null,
+      tshirtSizes: s?.tshirtSizes ?? [],
+      customFields: (s?.customFields as unknown[]) ?? [],
+      maxFreePerOrder: s?.maxFreePerOrder ?? 10,
+    };
+  }
+}
