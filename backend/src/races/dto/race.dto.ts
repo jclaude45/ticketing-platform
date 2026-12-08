@@ -126,7 +126,7 @@ export class RunnerDto {
   @ApiProperty() @IsBoolean() rulesAccepted: boolean;
 }
 
-export class RegisterDto {
+export class RaceRegisterDto {
   @ApiProperty({ type: [RunnerDto] })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
   @ValidateNested({ each: true }) @Type(() => RunnerDto)

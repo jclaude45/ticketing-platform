@@ -19,7 +19,7 @@ import { hashToken, takeWaitlistPlace } from './race-waitlist';
 import { bibQrContent } from './race-qr';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
-import { RegisterDto } from './dto/race.dto';
+import { RaceRegisterDto } from './dto/race.dto';
 
 /** Runners still holding a place or registered: the ones a duplicate is checked against */
 const ACTIVE = [ParticipantStatus.PENDING_PAYMENT, ParticipantStatus.CONFIRMED];
@@ -54,7 +54,7 @@ export class RegistrationsService {
     }
   }
 
-  async register(customer: Customer, eventId: string, dto: RegisterDto) {
+  async register(customer: Customer, eventId: string, dto: RaceRegisterDto) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
       select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true },
@@ -191,15 +191,23 @@ export class RegistrationsService {
       include: {
         race: { select: { name: true, distanceKm: true, startAt: true } },
         payment: { select: { reference: true, status: true } },
+        transfers: { where: { status: 'PENDING' }, select: { toEmail: true, toPhone: true, expiresAt: true, paymentId: true } },
+        deferral: { select: { status: true, reason: true } },
       },
       orderBy: [{ race: { startAt: 'desc' } }, { lastName: 'asc' }],
     });
     const events = await this.prisma.event.findMany({
       where: { id: { in: [...new Set(runners.map((r) => r.eventId))] } },
-      select: { id: true, name: true, venue: true, city: true, timeZone: true, bannerUrl: true, raceSettings: { select: { certificateRequired: true } } },
+      select: { id: true, name: true, venue: true, city: true, timeZone: true, bannerUrl: true, currency: true, feePayer: true, raceSettings: true },
     });
+    const now = new Date();
     return runners.map((r) => {
       const e = events.find((x) => x.id === r.eventId)!;
+      const s = e.raceSettings;
+      const fee = (v: Prisma.Decimal | null | undefined) => ticketFeeSplit([{ price: Number(v ?? 0), quantity: 1 }], e.feePayer, e.currency).buyerPays;
+      const active = r.status === ParticipantStatus.CONFIRMED && !r.checkedInAt && r.race.startAt > now;
+      const questions = ((s?.customFields as unknown as FormField[]) ?? [])
+        .filter((f) => f.type === 'FILE' && (!f.templateIds?.length || f.templateIds.includes(r.raceId)));
       return {
         id: r.id,
         orderRef: r.orderRef,
@@ -210,8 +218,27 @@ export class RegistrationsService {
         tshirtSize: r.tshirtSize,
         checkedInAt: r.checkedInAt,
         race: { id: r.raceId, name: r.race.name, distanceKm: Number(r.race.distanceKm), startAt: r.race.startAt },
-        event: { id: e.id, name: e.name, venue: e.venue, city: e.city, timeZone: e.timeZone, bannerUrl: e.bannerUrl },
-        certificateRequired: e.raceSettings?.certificateRequired ?? false,
+        event: { id: e.id, name: e.name, venue: e.venue, city: e.city, timeZone: e.timeZone, bannerUrl: e.bannerUrl, currency: e.currency },
+        certificate: s?.certificateRequired
+          ? {
+              status: r.certificateStatus, note: r.certificateNote, deadline: s.certificateDeadline,
+              canSend: r.status === ParticipantStatus.CONFIRMED && r.certificateStatus !== 'APPROVED' && (!s.certificateDeadline || s.certificateDeadline > now),
+            }
+          : null,
+        // Files asked by the organizer, sent after registering
+        files: questions.map((f) => ({ id: f.id, label: f.label, required: f.required, sent: typeof (r.customValues as Record<string, unknown> | null)?.[f.id] === 'string' })),
+        transfer: {
+          allowed: active && !!s?.transferDeadline && s.transferDeadline > now,
+          deadline: s?.transferDeadline ?? null,
+          fee: fee(s?.transferFee),
+          pending: r.transfers[0] ? { to: r.transfers[0].toEmail ?? r.transfers[0].toPhone, expiresAt: r.transfers[0].expiresAt, paying: !!r.transfers[0].paymentId } : null,
+        },
+        deferral: {
+          allowed: active && !!s?.deferralDeadline && s.deferralDeadline > now && r.deferral?.status !== 'DONE',
+          deadline: s?.deferralDeadline ?? null,
+          fee: fee(s?.deferralFee),
+          requested: r.deferral ? { status: r.deferral.status, reason: r.deferral.reason } : null,
+        },
         payment: r.payment ? { reference: r.payment.reference, status: r.payment.status } : null,
         // The pickup QR, once the place is the runner's
         qr: r.status === ParticipantStatus.CONFIRMED ? bibQrContent(r.id) : null,

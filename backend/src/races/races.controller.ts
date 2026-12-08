@@ -18,7 +18,7 @@ import { OrganizerRunnersService } from './organizer-runners.service';
 import { MAX_RUNNER_FILE } from './private-files';
 import { CustomerGuard } from '../customer/customer.guard';
 import {
-  AcceptTransferDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RegisterDto, ReplaceTiersDto, ReviewCertificateDto,
+  AcceptTransferDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RaceRegisterDto, ReplaceTiersDto, ReviewCertificateDto,
   StartTransferDto, UpdateRaceDto, UpdateRunnerDto,
 } from './dto/race.dto';
 
@@ -96,7 +96,7 @@ export class RegistrationsController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Register runners (places held 15 minutes while paying; free races confirmed at once)' })
-  register(@Req() req: any, @Param('eventId') eventId: string, @Body() dto: RegisterDto) {
+  register(@Req() req: any, @Param('eventId') eventId: string, @Body() dto: RaceRegisterDto) {
     return this.registrations.register(req.customer, eventId, dto);
   }
 
