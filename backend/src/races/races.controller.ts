@@ -113,6 +113,12 @@ export class PublicRacesController {
   list(@Param('eventId') eventId: string) {
     return this.races.getPublic(eventId);
   }
+
+  @Get('related')
+  @ApiOperation({ summary: 'The organizer\'s other upcoming races, and similar ones (same city or distance)' })
+  related(@Param('eventId') eventId: string) {
+    return this.races.related(eventId);
+  }
 }
 
 /** Runner (a ZAYA account signed in by SMS code): registration and « Mes inscriptions ». */

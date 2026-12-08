@@ -25,7 +25,8 @@ const contentSecurityPolicy = [
   `img-src 'self' data: blob: https://zaya.live https://*.zaya.live https://*.tile.openstreetmap.org${isProd ? '' : ' http://localhost:*'}`,
   // Both sites: links prefetched from one are redirected to the other
   `connect-src ${Array.from(new Set(["'self'", 'https://zaya.live', 'https://app.zaya.live', api, socket, ws, socket?.replace(/^http/, 'ws'), turnstile].filter(Boolean))).join(' ')}`,
-  `frame-src ${turnstile}`,
+  // Race pages embed the organizer's video (YouTube without cookies, Vimeo, Facebook)
+  `frame-src ${turnstile} https://www.youtube-nocookie.com https://player.vimeo.com https://www.facebook.com`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
