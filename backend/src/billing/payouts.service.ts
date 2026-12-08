@@ -37,6 +37,14 @@ export class PayoutsService {
       _sum: { amount: true, feeAmount: true },
       _count: true,
     });
+    // Runners of race orders refunded one by one: their order stays completed, what they got
+    // back comes off what the organizer is owed
+    const runnerRefunds = await this.prisma.refund.groupBy({
+      by: ['eventId', 'currency'],
+      where: { eventId: { in: ids }, participantId: { not: null }, payment: { status: 'COMPLETED' } },
+      _sum: { amount: true },
+      _count: true,
+    });
     const [withNet, legacy] = await Promise.all([
       this.prisma.payment.groupBy({
         by: ['eventId', 'currency'],
@@ -59,11 +67,13 @@ export class PayoutsService {
         const a = withNet.find((g) => g.eventId === e.id && g.currency === currency);
         const b = legacy.find((g) => g.eventId === e.id && g.currency === currency);
         const r = refunded.find((g) => g.eventId === e.id && g.currency === currency);
+        const rr = runnerRefunds.find((g) => g.eventId === e.id && g.currency === currency);
+        const runnersBack = Number(rr?._sum.amount ?? 0);
         // Everything collected, refunded orders included (shown apart)
         const gross = Number(a?._sum.amount ?? 0) + Number(b?._sum.amount ?? 0) + Number(r?._sum.amount ?? 0);
         const refundedFees = Number(r?._sum.feeAmount ?? 0);
         const fees = Number(a?._sum.feeAmount ?? 0) + refundedFees;
-        const net = roundMoney(Number(a?._sum.netAmount ?? 0) + Number(b?._sum.amount ?? 0) - refundedFees, currency);
+        const net = roundMoney(Number(a?._sum.netAmount ?? 0) + Number(b?._sum.amount ?? 0) - refundedFees - runnersBack, currency);
         // The reserve covers what changed after the first payout (refunds): it is what is left
         const mainPaid = e.payouts.find((p) => p.part === 'MAIN');
         const main = mainPaid ? Number(mainPaid.amount) : roundMoney(net - roundMoney(net * RESERVE_RATE, currency), currency);
@@ -89,8 +99,8 @@ export class PayoutsService {
           organizer: e.organizer,
           currency,
           orders: (a?._count ?? 0) + (b?._count ?? 0) + (r?._count ?? 0),
-          refundedOrders: r?._count ?? 0,
-          refunded: roundMoney(Number(r?._sum.amount ?? 0), currency),
+          refundedOrders: (r?._count ?? 0) + (rr?._count ?? 0),
+          refunded: roundMoney(Number(r?._sum.amount ?? 0) + runnersBack, currency),
           gross: roundMoney(gross, currency),
           fees: roundMoney(fees, currency),
           net,

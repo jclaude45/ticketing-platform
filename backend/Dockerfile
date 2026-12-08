@@ -91,7 +91,8 @@ COPY --from=builder /app/dist ./dist
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nestjs -u 1001 -G nodejs
 
-RUN mkdir -p /app/keys && \
+# /app/private: runners' medical certificates and proofs, never served (backend_private volume)
+RUN mkdir -p /app/keys /app/private && \
     chown -R nestjs:nodejs /app
 
 USER nestjs

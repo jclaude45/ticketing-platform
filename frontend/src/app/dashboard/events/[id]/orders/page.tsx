@@ -62,8 +62,9 @@ export default function EventOrdersPage() {
   const paid = (orders ?? []).filter(o => o.status === 'COMPLETED');
   const currency = orders?.[0]?.currency ?? event?.currency ?? 'USD';
   const total = (orders ?? []).reduce((s, o) => s + o.amount, 0);
-  const refunded = (orders ?? []).filter(o => o.refund).reduce((s, o) => s + o.amount, 0);
-  const net = (orders ?? []).reduce((s, o) => s + (o.refund ? -o.fee : o.net), 0);
+  // A race order may have runners refunded one by one before (or instead of) the whole order
+  const refunded = (orders ?? []).reduce((s, o) => s + (o.refund ? o.amount : o.runnerRefundsAmount ?? 0), 0);
+  const net = (orders ?? []).reduce((s, o) => s + (o.refund ? -o.fee : o.net - (o.runnerRefundsAmount ?? 0)), 0);
 
   return (
     <div className="space-y-6">

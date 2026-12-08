@@ -4,7 +4,13 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentModule } from '../payment/payment.module';
 import { CustomerModule } from '../customer/customer.module';
 import { QrcodeModule } from '../qrcode/qrcode.module';
-import { RacesController, PublicRacesController, RegistrationsController } from './races.controller';
+import {
+  RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController,
+} from './races.controller';
+import { RunnerRequestsService } from './runner-requests.service';
+import { OrganizerRunnersService } from './organizer-runners.service';
+import { PrivateFilesService } from './private-files';
+import { RaceNotifier } from './race-notifier';
 import { RacesService } from './races.service';
 import { RegistrationsService } from './registrations.service';
 import { RaceJobsProcessor } from './race-jobs.processor';
@@ -12,8 +18,8 @@ import { RACE_QUEUE } from './race-queue';
 
 @Module({
   imports: [PrismaModule, PaymentModule, CustomerModule, QrcodeModule, BullModule.registerQueue({ name: RACE_QUEUE })],
-  controllers: [RacesController, PublicRacesController, RegistrationsController],
-  providers: [RacesService, RegistrationsService, RaceJobsProcessor],
+  controllers: [RacesController, PublicRacesController, RegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController],
+  providers: [RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
   exports: [RacesService],
 })
 export class RacesModule {}

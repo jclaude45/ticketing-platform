@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ParticipantStatus, Prisma } from '@prisma/client';
+import { freeRacePlaces } from './race-waitlist';
+import { addHistory } from './race-history';
 
 /**
  * Places and bibs of race orders, inside the caller's transaction. Used by the registration
@@ -30,8 +32,8 @@ export async function takeRacePlaces(tx: Tx, perRace: Map<string, { name: string
 }
 
 /**
- * An order not paid in time (or refused): its runners are cancelled and their places go back
- * on sale. Returns how many runners it concerned (0 for an order of tickets).
+ * An order not paid in time (or refused): its runners are cancelled and their places go to
+ * the waiting list, or back on sale. Returns how many runners it concerned (0 for tickets).
  */
 export async function releaseRacePlaces(tx: Tx, paymentId: string): Promise<number> {
   const waiting = await tx.participant.findMany({
@@ -45,9 +47,7 @@ export async function releaseRacePlaces(tx: Tx, paymentId: string): Promise<numb
   });
   // Only the runners this call cancelled give back a place
   if (cancelled.count !== waiting.length) throw new Error('Runners of the order changed while releasing it');
-  for (const [raceId, count] of countBy(waiting.map((p) => p.raceId))) {
-    await tx.race.update({ where: { id: raceId }, data: { availableCount: { increment: count } } });
-  }
+  for (const [raceId, count] of countBy(waiting.map((p) => p.raceId))) await freeRacePlaces(tx, raceId, count);
   return waiting.length;
 }
 
@@ -91,6 +91,7 @@ export async function confirmRunners(tx: Tx, runners: { id: string; raceId: stri
         where: { id: ids[i].id },
         data: { bibNumber: bibs[i], status: ParticipantStatus.CONFIRMED, confirmedAt: now },
       });
+      await addHistory(tx, ids[i].id, 'confirmed', { bibNumber: bibs[i] }, { type: 'system' });
     }
   }
 }

@@ -30,6 +30,8 @@ describe('PaymentService settlement', () => {
       ticket: { findMany: jest.fn().mockResolvedValue([]) },
       // Ticket orders: no runner (race orders are tested against the database, race-orders.db-spec)
       participant: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+      raceTransfer: { findUnique: jest.fn().mockResolvedValue(null) },
+      raceDeferral: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     prisma.$transaction = jest.fn((fn) => fn(prisma));
     const ticketGeneration: any = { generateTickets: jest.fn().mockResolvedValue({ tickets: [] }) };

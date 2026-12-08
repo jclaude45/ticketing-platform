@@ -18,7 +18,8 @@ import { normalizeDrcPhone } from '../common/phone';
 import { flexPayReference } from '../common/flexpay-reference';
 import { assertMailDomain } from '../common/email/mail-domain';
 import { confirmRaceOrder, isRaceOrder, releaseRacePlaces } from '../races/race-orders';
-import { ConfirmationJob, ExpireHoldJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from '../races/race-queue';
+import { completeRaceRequestPayment } from '../races/race-requests';
+import { ConfirmationJob, ExpireHoldJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob, RequestDoneJob } from '../races/race-queue';
 
 export type PaymentMethod = 'mobile_money' | 'card';
 
@@ -360,7 +361,8 @@ export class PaymentService {
    * Starts the payment of a race order: the order and its runners are created together with
    * their places taken (`createRunners`, in the same transaction), the places are given back
    * if the order is not paid within 15 minutes, then FlexPay is asked as for tickets.
-   * The order carries no ticket line: its runners are its lines.
+   * The order carries no ticket line: its runners are its lines. Also pays a transfer or
+   * deferral fee (`createRunners` then links the request to the payment).
    */
   async initiateRaceOrder(o: {
     eventId: string;
@@ -581,6 +583,15 @@ export class PaymentService {
 
   private async generateTicketsForPayment(payment: any, providerRef: string | undefined, seatsHeld: boolean) {
     if (await isRaceOrder(this.prisma, payment.id)) return this.completeRaceOrder(payment, providerRef, seatsHeld);
+    // Fee of a race transfer or deferral: applied now (throws if the runner changed meanwhile)
+    const request = await this.prisma.$transaction((tx) => completeRaceRequestPayment(tx, payment.id));
+    if (request) {
+      await this.prisma.payment.update({ where: { id: payment.id }, data: { status: 'COMPLETED', providerRef } });
+      await this.raceQueue?.add(RaceJob.REQUEST_DONE, request satisfies RequestDoneJob, {
+        attempts: 3, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: true, removeOnFail: 100,
+      }).catch((err) => this.logger.error(`Cannot queue the notice of ${payment.reference}: ${err.message}`));
+      return;
+    }
     const event = await this.prisma.event.findUnique({
       where: { id: payment.eventId },
       select: {

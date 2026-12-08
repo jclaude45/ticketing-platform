@@ -109,7 +109,7 @@ export class RaceSettingsDto {
 // ─── Runner: registration ─────────────────────────────────────────────────────
 
 export class RunnerDto {
-  @ApiProperty() @IsString() @IsNotEmpty() raceId: string;
+  @ApiProperty({ description: 'Ignored when taking a transferred bib' }) @IsOptional() @IsString() @IsNotEmpty() raceId: string;
   @ApiProperty({ example: 'Grâce' }) @IsString() @MaxLength(60) firstName: string;
   @ApiProperty({ example: 'Mbuyi' }) @IsString() @MaxLength(60) lastName: string;
   @ApiProperty({ example: '1994-05-21' }) @IsString() @MaxLength(10) birthDate: string;
@@ -137,4 +137,46 @@ export class RegisterDto {
 
   @ApiPropertyOptional({ description: 'Mobile money number that pays; the account\'s number when left out' })
   @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
+
+  @ApiPropertyOptional({ description: 'Waiting-list invitation: the first runner of its race takes the place held for this account' })
+  @IsOptional() @IsString() @MaxLength(100) waitlistToken?: string;
+}
+
+// ─── Runner: after registering ────────────────────────────────────────────────
+
+export class StartTransferDto {
+  @ApiPropertyOptional({ description: 'E-mail of the person taking the bib' })
+  @IsOptional() @IsString() @MaxLength(120) email?: string;
+  @ApiPropertyOptional({ description: 'Or their phone (the link is sent by SMS)' })
+  @IsOptional() @IsString() @MaxLength(30) phone?: string;
+}
+
+export class AcceptTransferDto {
+  @ApiProperty({ type: RunnerDto, description: 'The newcomer\'s record (raceId is the transferred runner\'s)' })
+  @ValidateNested() @Type(() => RunnerDto)
+  runner: RunnerDto;
+
+  @ApiPropertyOptional({ enum: ['mobile_money', 'card'] }) @IsOptional() @IsString() paymentMethod?: 'mobile_money' | 'card';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
+}
+
+export class DeferralDto {
+  @ApiProperty({ enum: ['INJURY', 'MEDICAL', 'PREGNANCY'] }) @IsString() reason: string;
+  @ApiPropertyOptional({ enum: ['mobile_money', 'card'] }) @IsOptional() @IsString() paymentMethod?: 'mobile_money' | 'card';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
+}
+
+// ─── Organizer: runners ───────────────────────────────────────────────────────
+
+export class UpdateRunnerDto {
+  @ApiPropertyOptional({ description: 'Bib set by hand, in the race range' })
+  @IsOptional() @IsInt() @Min(1) @Max(10_000_000) bibNumber?: number;
+  @ApiPropertyOptional({ enum: ['CANCELLED'] })
+  @IsOptional() @IsString() status?: string;
+}
+
+export class ReviewCertificateDto {
+  @ApiProperty({ enum: ['APPROVED', 'REJECTED'] }) @IsString() decision: string;
+  @ApiPropertyOptional({ description: 'Required to refuse: the runner reads it' })
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }

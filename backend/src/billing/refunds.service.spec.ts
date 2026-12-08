@@ -20,6 +20,9 @@ describe('RefundsService limits', () => {
         ),
       },
       ticket: { count: jest.fn().mockResolvedValue(used) },
+      // A ticket order: no runner refunded one by one, no bib handed over
+      refund: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }) },
+      participant: { count: jest.fn().mockResolvedValue(0) },
       payout: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: paidOut } }) },
       $transaction: jest.fn().mockResolvedValue([]),
     };
