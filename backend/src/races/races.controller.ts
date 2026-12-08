@@ -6,7 +6,7 @@ import { memoryStorage } from 'multer';
 import { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
-import { CertificateStatus, ParticipantStatus, Role } from '@prisma/client';
+import { CertificateStatus, ParticipantStatus, ReviewStatus, Role } from '@prisma/client';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -19,6 +19,7 @@ import { MAX_RUNNER_FILE } from './private-files';
 import { BibPickupService } from './bib-pickup.service';
 import { PublicResultsService, RaceResultsService, ResultsSettingsDto } from './race-results.service';
 import { MAX_RESULTS_BYTES } from './race-results';
+import { ModerateReviewDto, RaceReviewsService, ReviewDto } from './race-reviews.service';
 import { ControllerAccess } from '../common/decorators/controller-access.decorator';
 import { CustomerGuard } from '../customer/customer.guard';
 import {
@@ -143,6 +144,61 @@ export class PublicResultsController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
     res.send(pdf);
+  }
+}
+
+/** Runner: their review of a race they finished (shown once the organizer approves it). */
+@ApiTags('Races')
+@UseGuards(CustomerGuard)
+@Controller('customer')
+export class RunnerReviewsController {
+  constructor(private readonly reviews: RaceReviewsService) {}
+
+  @Put('registrations/:id/review')
+  @ApiOperation({ summary: 'Leave or change the review (arrived runners only): back to the organizer for approval' })
+  submit(@Req() req: any, @Param('id') id: string, @Body() dto: ReviewDto) {
+    return this.reviews.submit(req.customer, id, dto);
+  }
+
+  @Delete('registrations/:id/review')
+  @ApiOperation({ summary: 'Remove the review' })
+  remove(@Req() req: any, @Param('id') id: string) {
+    return this.reviews.remove(req.customer, id);
+  }
+}
+
+/** Organizer: the runners' reviews, approved or refused before they are shown. */
+@ApiTags('Races')
+@ApiBearerAuth('JWT-auth')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ORGANIZER, Role.ADMIN, Role.SUPER_ADMIN)
+@Controller('events/:eventId/race/reviews')
+export class OrganizerReviewsController {
+  constructor(private readonly reviews: RaceReviewsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Reviews, the ones waiting for moderation first' })
+  list(@Param('eventId') eventId: string, @CurrentUser() user: any, @Query('status') status?: ReviewStatus) {
+    return this.reviews.list(eventId, user.id, user.role, Object.values(ReviewStatus).includes(status as ReviewStatus) ? status : undefined);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Approve a review (it is published) or refuse it, with a reason for the runner' })
+  moderate(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: ModerateReviewDto) {
+    return this.reviews.moderate(eventId, id, user.id, user.role, dto);
+  }
+}
+
+/** Public: the approved reviews of a « Course ». */
+@ApiTags('Public Ticketing')
+@Controller('public/events/:eventId/reviews')
+export class PublicReviewsController {
+  constructor(private readonly reviews: RaceReviewsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Approved reviews (50 latest) and the average rating' })
+  list(@Param('eventId') eventId: string) {
+    return this.reviews.published(eventId);
   }
 }
 

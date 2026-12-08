@@ -9,6 +9,7 @@ import { money } from '@/components/billetterie/Shop';
 import { PhoneSignIn, useSignedIn } from '@/components/courses/PhoneSignIn';
 import { PaymentWait } from '@/components/courses/PaymentWait';
 import { field } from '@/components/courses/RunnerFields';
+import { Stars } from '@/components/courses/Stars';
 import { certificateUrl, raceTime, runnerApi, runnerError, type MyRegistration, type PaymentStart } from '@/lib/runner';
 
 const ordinal = (n: number | null, sex: string) => (n === 1 ? (sex === 'F' ? '1re' : '1er') : `${n}e`);
@@ -104,6 +105,7 @@ function RegistrationCard({ r, onChange, onPay }: { r: MyRegistration; onChange:
               <Link href={`/courses/${r.event.id}/resultats`} className="mt-1 block text-sm underline underline-offset-4">Tous les résultats</Link>
             </div>
           )}
+          {r.canReview && <ReviewForm r={r} />}
         </div>
         {r.qr && r.bibNumber && (
           <div className="flex flex-col items-center sm:w-[200px]">
@@ -224,5 +226,67 @@ function DeferralForm({ r, busy, onSend }: { r: MyRegistration; busy: boolean; o
         {r.deferral.fee > 0 ? `Payer ${money(r.deferral.fee, r.event.currency)} et reporter` : 'Reporter mon inscription'}
       </button>
     </form>
+  );
+}
+
+const REVIEW_STATUS = {
+  PENDING: 'En attente de validation par l’organisateur',
+  APPROVED: 'Publié sur la page de la course',
+  REJECTED: 'Non publié par l’organisateur',
+} as const;
+
+/** An arrived runner's review of the race: stars and a few words, shown once the organizer approves */
+function ReviewForm({ r }: { r: MyRegistration }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(!r.review);
+  const [rating, setRating] = useState(r.review?.rating ?? 0);
+  const [comment, setComment] = useState(r.review?.comment ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      await runnerApi.saveReview(r.id, { rating, comment });
+      await qc.invalidateQueries({ queryKey: ['my-registrations'] });
+      setEditing(false);
+    } catch (err) {
+      setError(runnerError(err, 'Avis non enregistré'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!editing && r.review) {
+    return (
+      <div className="mt-4 rounded-[14px] border border-[#ddd] p-4">
+        <p className="text-sm font-semibold">Ton avis sur la course</p>
+        <div className="mt-1"><Stars value={r.review.rating} /></div>
+        {r.review.comment && <p className="mt-1 whitespace-pre-line text-[15px] text-[#333]">{r.review.comment}</p>}
+        <p className="mt-2 text-sm text-[#555]">{REVIEW_STATUS[r.review.status]}{r.review.note ? ` : ${r.review.note}` : ''}</p>
+        <button type="button" onClick={() => setEditing(true)} className="mt-1 text-sm underline underline-offset-4">Modifier</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-[14px] border border-[#ddd] p-4">
+      <p className="text-sm font-semibold">Ton avis sur la course</p>
+      <p className="text-sm text-[#555]">Publié sur la page de la course après validation par l’organisateur, avec ton prénom et l’initiale de ton nom.</p>
+      <div className="mt-2"><Stars value={rating} onChange={setRating} size={26} /></div>
+      <textarea
+        value={comment}
+        onChange={(e) => setComment(e.target.value.slice(0, 1000))}
+        rows={3}
+        placeholder="Parcours, organisation, ambiance…"
+        className="mt-2 w-full rounded-[12px] border border-[#ccc] p-3 text-[16px] outline-none focus:border-black"
+      />
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="mt-2 flex items-center gap-3">
+        <button type="button" disabled={!rating || busy} onClick={save} className="rounded-full bg-black px-5 py-2.5 text-sm font-bold text-white disabled:opacity-40">
+          {busy ? 'Envoi…' : r.review ? 'Envoyer la modification' : 'Envoyer mon avis'}
+        </button>
+        {r.review && <button type="button" onClick={() => setEditing(false)} className="text-sm underline underline-offset-4">Annuler</button>}
+      </div>
+    </div>
   );
 }

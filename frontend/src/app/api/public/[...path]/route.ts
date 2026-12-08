@@ -18,6 +18,7 @@ const ALLOWED: RegExp[] = [
   /^\/public\/events\/[\w-]+\/races\/related$/,
   // Published results of a « Course », a finisher's certificate
   /^\/public\/events\/[\w-]+\/results$/,
+  /^\/public\/events\/[\w-]+\/reviews$/,
   /^\/public\/events\/[\w-]+\/results\/[\w-]+\/certificate\.pdf$/,
   // The « Courses » section
   /^\/public\/races$/,

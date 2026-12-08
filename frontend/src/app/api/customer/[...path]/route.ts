@@ -13,7 +13,7 @@ const ALLOWED: RegExp[] = [
   /^\/customer\/me$/,
   /^\/customer\/events\/[\w-]+\/registrations$/,
   /^\/customer\/registrations$/,
-  /^\/customer\/registrations\/[\w-]+\/(certificate|transfer|deferral)$/,
+  /^\/customer\/registrations\/[\w-]+\/(certificate|transfer|deferral|review)$/,
   /^\/customer\/registrations\/[\w-]+\/files\/[\w-]+$/,
   /^\/customer\/race-transfers\/[\w-]+\/accept$/,
   /^\/customer\/races\/[\w-]+\/waitlist$/,
@@ -54,5 +54,6 @@ async function proxy(req: NextRequest) {
 
 export const GET = proxy;
 export const POST = proxy;
+export const PUT = proxy;
 export const PATCH = proxy;
 export const DELETE = proxy;

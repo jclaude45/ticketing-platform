@@ -16,6 +16,7 @@ import {
 } from '@/lib/runner';
 import { useSignedIn, PhoneSignIn } from '@/components/courses/PhoneSignIn';
 import { ShareButtons } from '@/components/courses/ShareButtons';
+import { Stars } from '@/components/courses/Stars';
 
 // Leaflet needs the browser
 const CourseMap = dynamic(() => import('./CourseMap'), {
@@ -38,6 +39,7 @@ const INCLUDED_ICONS: Record<string, typeof Award> = {
 export function RaceSection({ eventId, eventName, timeZone, ended }: { eventId: string; eventName: string; timeZone?: string; ended: boolean }) {
   const { data, isLoading } = useQuery({ queryKey: ['public-races', eventId], queryFn: () => publicRaceApi.races(eventId) });
   const { data: related } = useQuery({ queryKey: ['public-races-related', eventId], queryFn: () => publicRaceApi.related(eventId) });
+  const { data: reviews } = useQuery({ queryKey: ['public-race-reviews', eventId], queryFn: () => publicRaceApi.reviews(eventId) });
   const signedIn = useSignedIn();
   const [waitFor, setWaitFor] = useState<string | null>(null);
   const [waitMsg, setWaitMsg] = useState<Record<string, string>>({});
@@ -226,6 +228,31 @@ export function RaceSection({ eventId, eventName, timeZone, ended }: { eventId: 
               </details>
             ))}
           </div>
+        </section>
+      )}
+
+      {reviews && reviews.count > 0 && (
+        <section className="mt-14">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className="t-heading">Avis des coureurs</h2>
+            <p className="flex items-center gap-2 text-[17px]">
+              <strong className="text-2xl">{reviews.average?.toLocaleString('fr-FR')}</strong><Stars value={Math.round(reviews.average ?? 0)} />
+              <span className="text-[#555]">{reviews.count} avis</span>
+            </p>
+          </div>
+          <ul className="mt-5 divide-y divide-[#ddd] border-y border-[#ddd]">
+            {reviews.reviews.map(r => (
+              <li key={r.id} className="py-4">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Stars value={r.rating} size={16} />
+                  <span className="font-semibold">{r.author}</span>
+                  <span className="text-sm text-[#777]">{r.race}</span>
+                </div>
+                {r.comment && <p className="t-lead mt-2 whitespace-pre-line text-[#333]">{r.comment}</p>}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-sm text-[#777]">Avis laissés par des coureurs arrivés, publiés après validation par l&apos;organisateur.</p>
         </section>
       )}
 

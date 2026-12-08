@@ -195,6 +195,7 @@ export class RegistrationsService {
         transfers: { where: { status: 'PENDING' }, select: { toEmail: true, toPhone: true, expiresAt: true, paymentId: true } },
         deferral: { select: { status: true, reason: true } },
         result: { select: { id: true, status: true, officialMs: true, netMs: true, overallRank: true, sexRank: true, category: true, categoryRank: true } },
+        review: { select: { rating: true, comment: true, status: true, moderationNote: true } },
       },
       orderBy: [{ race: { startAt: 'desc' } }, { lastName: 'asc' }],
     });
@@ -252,6 +253,9 @@ export class RegistrationsService {
               overallRank: r.result.overallRank, sexRank: r.result.sexRank, category: r.result.category, categoryRank: r.result.categoryRank,
             }
           : null,
+        // A review: the runner's own registration (their number), arrived, results published
+        canReview: r.phone === customer.phone && r.result?.status === 'FINISHED' && !!s?.resultsPublishedAt,
+        review: r.review ? { rating: r.review.rating, comment: r.review.comment, status: r.review.status, note: r.review.moderationNote } : null,
       };
     });
   }
