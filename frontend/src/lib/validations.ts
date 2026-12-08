@@ -65,8 +65,7 @@ export const EVENT_TYPES = [
   { value: 'WORSHIP',    label: 'Culte / Gospel'      },
   { value: 'FAIR',       label: 'Salon / Foire'       },
   { value: 'OTHER',      label: 'Autre'               },
-  // Offered once the race screens are in (lot 1d): until then only kept on an existing « Course »
-  { value: 'RACE',       label: 'Course à pied',       later: true },
+  { value: 'RACE',       label: 'Course à pied'       },
 ] as const;
 
 export const EVENT_CURRENCIES = [

@@ -27,6 +27,7 @@ function getPageTitle(pathname: string): string {
     if (parent === 'events') return 'Événement';
     if (parent === 'controllers') return 'Contrôleur';
     if (parent === 'template') return 'Créateur de billets';
+    if (parent === 'coureurs') return 'Coureur';
     return 'Détails';
   }
   if (!last || last === 'dashboard') return 'Tableau de bord';
@@ -36,6 +37,10 @@ function getPageTitle(pathname: string): string {
   if (last === 'communication') return 'Communication';
   if (last === 'invitations') return 'Invitations';
   if (last === 'orders') return 'Ventes';
+  if (last === 'course') return 'Course';
+  if (last === 'epreuves') return 'Épreuves';
+  if (last === 'reglages') return 'Réglages de la course';
+  if (last === 'coureurs') return 'Coureurs';
   if (last === 'admin') return 'Super admin';
   if (last === 'administration') return 'Administration';
   if (last === 'subscription') return 'Mon abonnement';
