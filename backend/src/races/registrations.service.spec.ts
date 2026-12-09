@@ -125,3 +125,24 @@ describe('RegistrationsService.registerWithoutAccount', () => {
     expect(prisma.customer.upsert).not.toHaveBeenCalled();
   });
 });
+
+describe('RegistrationsService.sendConfirmations', () => {
+  it('e-mails each runner their bib, with the number to sign in with to find it', async () => {
+    const prisma: any = {
+      participant: { findMany: jest.fn().mockResolvedValue([{
+        id: 'p1', eventId: 'ev', email: 'grace@example.com', phone: '243891234567', firstName: 'Grâce', bibNumber: 8004, tshirtSize: null,
+        race: { name: '5 km', distanceKm: 5, startAt: new Date('2027-06-13T07:30:00Z') },
+      }]) },
+      event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'Marathon de Kinshasa', venue: 'Boulevard', city: 'Kinshasa', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+    };
+    const service = new RegistrationsService(prisma, {} as any, { generateQRCodeBuffer: jest.fn().mockResolvedValue(Buffer.from('qr')) } as any, { get: () => undefined } as any);
+    const sendMail = jest.fn().mockResolvedValue({});
+    (service as any).mailer = { sendMail };
+    await service.sendConfirmations(['p1']);
+    const mail = sendMail.mock.calls[0][0];
+    expect(mail.to).toBe('grace@example.com');
+    expect(mail.subject).toBe('Dossard n° 8004 — Marathon de Kinshasa');
+    expect(mail.html).toContain('+243 89 123 4567');
+    expect(mail.text).toContain('connectez-vous avec le numéro +243 89 123 4567');
+  });
+});
