@@ -250,6 +250,21 @@ export class RegistrationsController {
   }
 }
 
+/** Registration without an account: no SMS code, the bibs are found later by signing in with the first runner's number. */
+@ApiTags('Races')
+@Controller('public')
+export class PublicRegistrationsController {
+  constructor(private readonly registrations: RegistrationsService) {}
+
+  @Post('events/:eventId/registrations')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiOperation({ summary: 'Register runners without signing in (the order goes to the first runner\'s number)' })
+  register(@Param('eventId') eventId: string, @Body() dto: RaceRegisterDto) {
+    return this.registrations.registerWithoutAccount(eventId, dto);
+  }
+}
+
 /** Runner, after registering: certificate, asked files, transfer, deferral, waiting list. */
 @ApiTags('Races')
 @UseGuards(CustomerGuard)

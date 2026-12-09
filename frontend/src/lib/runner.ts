@@ -196,6 +196,9 @@ export const publicRaceApi = {
       params: { ...f, ids: f.ids ? f.ids.join(',') || 'none' : undefined },
     })),
   races: async (eventId: string) => unwrap<PublicRaces>(await client.get(`/public/events/${eventId}/races`)),
+  /** Without an account: no SMS code; the bibs show up after signing in with the first runner's number */
+  register: async (eventId: string, body: { runners: RunnerInput[] } & PayChoice) =>
+    unwrap<PaymentStart>(await client.post(`/public/events/${eventId}/registrations`, body)),
   related: async (eventId: string) =>
     unwrap<{ sameOrganizer: RelatedRace[]; similar: RelatedRace[] }>(await client.get(`/public/events/${eventId}/races/related`)),
   event: async (eventId: string) => unwrap<{ id: string; name: string; venue: string; city: string; timeZone?: string; bannerUrl?: string | null; startDate: string; type?: string }>(
