@@ -8,7 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PaymentService } from '../payment/payment.service';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { ticketFeeSplit, roundMoney } from '../billing/pricing';
-import { normalizeDrcPhone } from '../common/phone';
+import { formatDrcPhone, normalizeDrcPhone } from '../common/phone';
 import { CustomerAuthService } from '../customer/customer-auth.service';
 import { flexPayReference } from '../common/flexpay-reference';
 import { assertMailDomain } from '../common/email/mail-domain';
@@ -303,7 +303,11 @@ export class RegistrationsService {
       where: { id: { in: participantIds }, status: ParticipantStatus.CONFIRMED },
       include: { race: { select: { name: true, distanceKm: true, startAt: true } } },
     });
-    if (!runners.length || !this.mailer) return;
+    if (!runners.length) return;
+    if (!this.mailer) {
+      this.logger.warn(`Race confirmations not sent (no e-mail server set) for ${runners.length} runner(s)`);
+      return;
+    }
     const event = await this.prisma.event.findUniqueOrThrow({
       where: { id: runners[0].eventId },
       select: { name: true, venue: true, city: true, timeZone: true, raceSettings: { select: { certificateRequired: true, certificateDeadline: true } } },
@@ -339,7 +343,7 @@ export class RegistrationsService {
               (certificate
                 ? p(`Un certificat médical est exigé : déposez-le dans « Mes inscriptions »${deadline ? ` avant le ${esc(fmt(deadline, { day: 'numeric', month: 'long', year: 'numeric' }))}` : ''}. Sans certificat validé, le dossard ne peut pas être remis.`)
                 : '') +
-              note(`Retrouvez votre inscription et ce QR code dans « Mes inscriptions » sur ${esc(site.replace(/^https?:\/\//, ''))} ou dans l'application ZAYA.`),
+              note(`Retrouvez votre inscription et ce QR code dans « Mes inscriptions » sur ${esc(site.replace(/^https?:\/\//, ''))} ou dans l'application ZAYA : connectez-vous avec le numéro <strong>${esc(formatDrcPhone(r.phone))}</strong>, un code vous est envoyé par SMS.`),
             reason: 'Vous recevez cet e-mail parce que vous êtes inscrit(e) à cette course sur ZAYA.',
           }),
           text: emailText('Inscription confirmée', [
@@ -347,9 +351,11 @@ export class RegistrationsService {
             `Votre inscription à ${event.name} est confirmée : ${r.race.name}, dossard n° ${r.bibNumber}, départ ${start}.`,
             'Présentez le QR code joint au retrait de votre dossard.',
             ...(certificate ? ['Un certificat médical est exigé : déposez-le dans « Mes inscriptions ».'] : []),
+            `Retrouvez votre inscription dans « Mes inscriptions » ou dans l'application ZAYA : connectez-vous avec le numéro ${formatDrcPhone(r.phone)}, un code vous est envoyé par SMS.`,
           ]),
           attachments: [{ filename: `dossard-${r.bibNumber}.png`, content: qr, cid: 'bib-qr', contentType: 'image/png' }],
         });
+        this.logger.log(`Race confirmation sent to runner ${r.id} (bib ${r.bibNumber})`);
       } catch (err) {
         this.logger.warn(`Race confirmation to runner ${r.id} failed: ${(err as Error).message}`);
       }
