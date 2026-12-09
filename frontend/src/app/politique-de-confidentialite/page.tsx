@@ -77,8 +77,9 @@ const SECTIONS: LegalSection[] = [
       <>
         <p>
           ZControle est l’application Android de ZAYA qui permet aux contrôleurs désignés par un Organisateur de vérifier les billets,
-          les invitations, les accréditations et les dossards à l’entrée de ses événements. Elle est publiée sur Google Play par
-          Mayele Technologies pour ZAYA ; les données qu’elle traite le sont par {COMPANY.name} selon la présente politique.
+          les invitations, les accréditations et les dossards à l’entrée de ses événements. Elle est éditée et publiée sur Google Play
+          par <strong>Mayele Technologies</strong>. Les données qu’elle traite sont hébergées sur la plateforme ZAYA et protégées selon la
+          présente politique ; pour toute question, écrivez à <Mail />.
         </p>
         <p>
           <strong>Compte.</strong> Les comptes contrôleurs sont créés par l’Organisateur depuis son espace ZAYA ; l’application ne permet
