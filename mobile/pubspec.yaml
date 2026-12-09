@@ -1,6 +1,6 @@
 name: ticketing_scanner
 description: Secure ticket validation app for event controllers
-version: 1.2.0+4
+version: 1.2.1+5
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

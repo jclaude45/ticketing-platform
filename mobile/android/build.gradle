@@ -3,6 +3,17 @@ allprojects {
         google()
         mavenCentral()
     }
+    // Google Play: native libraries must support 16 KB memory pages (required from 1 Feb 2027).
+    // mobile_scanner 4.0.1 pulls ML Kit barcode 17.2.0 (libbarhopper_v3.so) and CameraX 1.3.1
+    // (libimage_processing_util_jni.so), both built for 4 KB pages; these versions are 16 KB ready.
+    configurations.all {
+        resolutionStrategy {
+            force 'com.google.mlkit:barcode-scanning:17.3.0'
+            force 'androidx.camera:camera-core:1.4.2'
+            force 'androidx.camera:camera-camera2:1.4.2'
+            force 'androidx.camera:camera-lifecycle:1.4.2'
+        }
+    }
 }
 
 rootProject.buildDir = '../build'
