@@ -55,11 +55,12 @@ function Registration() {
   const submit = async () => {
     setBusy(true); setError(null);
     try {
-      const res = await runnerApi.register(eventId, {
+      const body = {
         runners: runners.map(r => ({ ...r, answers: Object.fromEntries(Object.entries(r.answers).filter(([, a]) => a !== '')) })),
-        waitlistToken,
         ...(total > 0 && { paymentMethod: pay.paymentMethod, payerPhone: pay.payerPhone.trim() || undefined }),
-      });
+      };
+      // Signed in: the order goes to the account; otherwise to the first runner's number, no SMS code
+      const res = signedIn ? await runnerApi.register(eventId, { ...body, waitlistToken }) : await publicRaceApi.register(eventId, body);
       if (res.redirectUrl) { window.location.href = res.redirectUrl; return; }
       setResult(res);
       window.scrollTo({ top: 0 });
@@ -90,6 +91,11 @@ function Registration() {
           ))}
         </ul>
         <p className="mt-4 text-[15px] text-[#555]">Chaque coureur reçoit son dossard et son QR de retrait par e-mail.</p>
+        {!signedIn && (
+          <p className="mt-2 text-[15px] text-[#555]">
+            Pour retrouver les dossards dans « Mes inscriptions » ou dans l&apos;appli ZAYA, connecte-toi avec le numéro {runners[0]?.phone} : un code te sera envoyé par SMS.
+          </p>
+        )}
         <Link href="/courses/mes-inscriptions" className="mt-6 inline-flex h-12 items-center rounded-full bg-black px-8 font-bold uppercase text-white">Mes inscriptions</Link>
       </div>
     );
@@ -110,8 +116,8 @@ function Registration() {
         </p>
       )}
 
-      {!signedIn ? (
-        <div className="mt-8"><PhoneSignIn why="Connecte-toi avec ton numéro pour inscrire un ou plusieurs coureurs. Tu retrouveras les dossards dans « Mes inscriptions » et dans l’appli ZAYA." /></div>
+      {!signedIn && waitlistToken ? (
+        <div className="mt-8"><PhoneSignIn why="Connecte-toi avec le numéro inscrit sur la liste d’attente pour utiliser la place réservée." /></div>
       ) : (
         <form className="mt-8 space-y-8" onSubmit={e => { e.preventDefault(); submit(); }}>
           {runners.map((r, i) => {
@@ -166,7 +172,7 @@ function Registration() {
                   ))}
                 </div>
                 {pay.paymentMethod === 'mobile_money' && (
-                  <input value={pay.payerPhone} onChange={e => setPay(p => ({ ...p, payerPhone: e.target.value }))} inputMode="tel" placeholder={`Numéro qui paie (par défaut ${me?.phone ?? 'le tien'})`} className={field} />
+                  <input value={pay.payerPhone} onChange={e => setPay(p => ({ ...p, payerPhone: e.target.value }))} inputMode="tel" placeholder={`Numéro qui paie (par défaut ${me?.phone ?? 'celui du coureur 1'})`} className={field} />
                 )}
                 <p className="text-xs text-[#555]">Les places sont réservées 15 minutes pendant le paiement. Le prix affiché est le prix final.</p>
               </div>

@@ -9,6 +9,7 @@ import { PaymentService } from '../payment/payment.service';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { ticketFeeSplit, roundMoney } from '../billing/pricing';
 import { normalizeDrcPhone } from '../common/phone';
+import { CustomerAuthService } from '../customer/customer-auth.service';
 import { flexPayReference } from '../common/flexpay-reference';
 import { assertMailDomain } from '../common/email/mail-domain';
 import { details, emailLayout, emailText, esc, note, p } from '../common/email/layout';
@@ -53,6 +54,25 @@ export class RegistrationsService {
         auth: { user, pass: this.config.get<string>('email.password') },
       });
     }
+  }
+
+  /**
+   * Without signing in: the order belongs to the first runner's number. No SMS code is asked here;
+   * signing in later with that number (code by SMS) shows the bibs in « Mes inscriptions » and the app.
+   */
+  async registerWithoutAccount(eventId: string, dto: RaceRegisterDto) {
+    if (dto.waitlistToken) {
+      throw new BadRequestException('Connecte-toi avec ton numéro pour utiliser ton invitation de liste d\'attente');
+    }
+    // The same key as the SMS sign-in, so that signing in finds this account
+    let phone: string;
+    try {
+      phone = CustomerAuthService.phoneKey(dto.runners[0]?.phone ?? '');
+    } catch {
+      throw new BadRequestException('Coureur 1 : numéro de téléphone invalide (avec l\'indicatif du pays s\'il n\'est pas congolais)');
+    }
+    const customer = await this.prisma.customer.upsert({ where: { phone }, update: {}, create: { phone } });
+    return this.register(customer, eventId, dto);
   }
 
   async register(customer: Customer, eventId: string, dto: RaceRegisterDto) {

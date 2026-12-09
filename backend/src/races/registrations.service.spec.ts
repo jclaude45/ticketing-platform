@@ -105,3 +105,23 @@ describe('RegistrationsService.register', () => {
     await expect(setup().service.register(customer, 'ev', { runners: [runner()] } as any)).rejects.toThrow(BadRequestException);
   });
 });
+
+describe('RegistrationsService.registerWithoutAccount', () => {
+  it('registers without an SMS code: the order goes to the first runner\'s number, the account made if new', async () => {
+    const { service, prisma, payments } = setup();
+    prisma.customer = { upsert: jest.fn().mockResolvedValue({ id: 'new', phone: '243891234567', firstName: null, lastName: null, email: null }) };
+    await service.registerWithoutAccount('ev', { runners: [runner()], paymentMethod: 'mobile_money' } as any);
+    expect(prisma.customer.upsert).toHaveBeenCalledWith({ where: { phone: '243891234567' }, update: {}, create: { phone: '243891234567' } });
+    expect(prisma.participant.createMany).not.toHaveBeenCalled(); // created in the payment's transaction
+    const order = payments.initiateRaceOrder.mock.calls[0][0];
+    expect(order.holder).toMatchObject({ name: 'Grâce Mbuyi', email: 'grace@example.com', phone: '243891234567' });
+  });
+
+  it('asks to sign in for a waiting-list invitation, and a valid number', async () => {
+    const { service, prisma } = setup();
+    prisma.customer = { upsert: jest.fn() };
+    await expect(service.registerWithoutAccount('ev', { runners: [runner()], waitlistToken: 'tok' } as any)).rejects.toThrow(/Connecte-toi/);
+    await expect(service.registerWithoutAccount('ev', { runners: [runner({ phone: '12' })] } as any)).rejects.toThrow(BadRequestException);
+    expect(prisma.customer.upsert).not.toHaveBeenCalled();
+  });
+});
