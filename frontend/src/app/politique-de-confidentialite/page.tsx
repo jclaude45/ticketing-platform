@@ -71,6 +71,38 @@ const SECTIONS: LegalSection[] = [
     ),
   },
   {
+    id: 'zcontrole',
+    title: 'Application ZControle (contrôle des entrées)',
+    body: (
+      <>
+        <p>
+          ZControle est l’application Android de ZAYA qui permet aux contrôleurs désignés par un Organisateur de vérifier les billets,
+          les invitations, les accréditations et les dossards à l’entrée de ses événements. Elle est publiée sur Google Play par
+          Mayele Technologies pour ZAYA ; les données qu’elle traite le sont par {COMPANY.name} selon la présente politique.
+        </p>
+        <p>
+          <strong>Compte.</strong> Les comptes contrôleurs sont créés par l’Organisateur depuis son espace ZAYA ; l’application ne permet
+          pas d’en créer. Elle utilise le nom, l’e-mail et le mot de passe du contrôleur pour l’identifier, et un identifiant aléatoire
+          généré à l’installation pour distinguer ses appareils. Pour supprimer un compte contrôleur et ses données, l’Organisateur le
+          retire depuis son espace, ou le contrôleur écrit à <Mail />.
+        </p>
+        <p>
+          <strong>Caméra.</strong> La caméra sert uniquement à lire les QR codes. Les images sont analysées sur l’appareil, ni enregistrées
+          ni envoyées : seul le contenu du QR code est transmis à ZAYA pour vérifier l’entrée.
+        </p>
+        <p>
+          <strong>Mode hors ligne.</strong> Pour contrôler sans connexion, l’application garde sur l’appareil, dans une base chiffrée,
+          la liste des billets de l’événement en cours (numéro, nom et e-mail du titulaire, catégorie). Elle est effacée à la déconnexion.
+          Les scans effectués (date, porte, résultat) sont envoyés à ZAYA dès le retour du réseau.
+        </p>
+        <p>
+          L’application ne contient ni publicité ni outil de mesure d’audience, et ne partage aucune donnée avec des tiers à des fins
+          publicitaires.
+        </p>
+      </>
+    ),
+  },
+  {
     id: 'finalites',
     title: 'Finalités et bases légales',
     body: (
