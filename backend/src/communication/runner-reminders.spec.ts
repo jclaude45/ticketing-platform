@@ -27,8 +27,8 @@ describe('runner SMS extras', () => {
   const { runnerExtras } = jest.requireActual('./communication.service');
 
   it('lists what the registration includes and where the bib is picked up', () => {
-    expect(runnerExtras({ included: ['T-shirt', ' Médaille ', ''], pickupPlace: 'Stade des Martyrs, porte 4', pickupHours: 'Samedi 12 juin, 10 h – 18 h' }))
-      .toEqual({ included: 'T-shirt, Médaille', pickup: 'Stade des Martyrs, porte 4, Samedi 12 juin, 10 h – 18 h' });
+    expect(runnerExtras({ included: ['MEDAL', ' TIMING_CHIP ', 'TSHIRT', ''], pickupPlace: 'Stade des Martyrs, porte 4', pickupHours: 'Samedi 12 juin, 10 h – 18 h' }))
+      .toEqual({ included: 'médaille, puce de chronométrage, t-shirt', pickup: 'Stade des Martyrs, porte 4, Samedi 12 juin, 10 h – 18 h' });
   });
 
   it('says « sur place » when no address is set', () => {

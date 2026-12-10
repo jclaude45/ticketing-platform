@@ -336,7 +336,17 @@ export class RunnerRequestsController {
 @ApiTags('Public Ticketing')
 @Controller('public')
 export class PublicRaceLinksController {
-  constructor(private readonly requests: RunnerRequestsService) {}
+  constructor(
+    private readonly requests: RunnerRequestsService,
+    private readonly registrations: RegistrationsService,
+  ) {}
+
+  /** A runner's registration from their personal link (zaya.live/r/…), without signing in */
+  @Get('registrations/:token')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  registration(@Param('token') token: string) {
+    return this.registrations.byLink(token);
+  }
 
   @Get('race-transfers/:token')
   @Throttle({ default: { limit: 30, ttl: 60000 } })

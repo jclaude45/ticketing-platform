@@ -25,6 +25,8 @@ const ALLOWED: RegExp[] = [
   /^\/public\/races$/,
   // A ticket opened from the link of its SMS (ZAYA app)
   /^\/public\/tickets\/[0-9a-z]{44}$/,
+  // A runner's registration opened from their personal link (race SMS and e-mails)
+  /^\/public\/registrations\/[0-9a-z]{44}$/,
   /^\/public\/race-transfers\/[\w-]+$/,
   /^\/public\/race-waitlist\/[\w-]+$/,
   /^\/public\/events\/[\w-]+\/initiate-payment$/,

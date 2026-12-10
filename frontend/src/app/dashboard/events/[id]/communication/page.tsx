@@ -147,7 +147,7 @@ const RACE_VARIABLES_HINT = [
   { key: '{{raceStart}}', desc: 'Jour et heure du départ' },
   { key: '{{included}}', desc: 'Ce que comprend l’inscription' },
   { key: '{{pickup}}', desc: 'Retrait du dossard : lieu et horaires (« sur place » sinon)' },
-  { key: '{{runnerUrl}}', desc: 'Lien « Mes inscriptions »' },
+  { key: '{{runnerUrl}}', desc: 'Lien personnel du coureur : dossard, QR, retrait (sans code SMS)' },
 ];
 
 /**
