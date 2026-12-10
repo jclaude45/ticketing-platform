@@ -2,7 +2,14 @@ import { WhatsappService } from './whatsapp.service';
 
 describe('WhatsappService', () => {
   const contacts = new Map<string, { optedInAt: Date | null; optedOutAt: Date | null }>();
+  const pending: any[] = [];
   const prisma: any = {
+    whatsappPending: {
+      create: jest.fn(async ({ data }) => { pending.push({ id: `p${pending.length}`, createdAt: new Date(), ...data }); }),
+      findMany: jest.fn(async () => [...pending]),
+      delete: jest.fn(async ({ where }) => { pending.splice(pending.findIndex((p) => p.id === where.id), 1); }),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+    },
     whatsappContact: {
       findUnique: jest.fn(async ({ where }) => contacts.get(where.phone) ?? null),
       upsert: jest.fn(async ({ where, create, update }) => {
@@ -18,6 +25,7 @@ describe('WhatsappService', () => {
 
   beforeEach(() => {
     contacts.clear();
+    pending.length = 0;
     fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ messages: [{ id: 'wamid.1' }] }) });
     global.fetch = fetchMock as any;
   });
@@ -66,4 +74,39 @@ describe('WhatsappService', () => {
     expect(await off.sendBib('0812345678', { name: 'G', event: 'E', race: 'R', bib: 1, start: 'S' })).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  describe('templates not approved yet', () => {
+    const withWaba: any = { get: (k: string) => ({ ...settings, 'kapso.businessAccountId': '1500' } as Record<string, string>)[k] };
+    const templates = (status: string) => ({ ok: true, json: async () => ({ data: [{ name: 'zaya_dossard_v1', status, language: 'fr' }] }) });
+
+    it('holds the message while Meta reviews the template, then sends it once approved', async () => {
+      const wa = new WhatsappService(withWaba, prisma);
+      await wa.optIn('0812345678', 'race');
+      fetchMock.mockReset().mockResolvedValueOnce(templates('PENDING'));
+      expect(await wa.sendBib('0812345678', { name: 'Grâce', event: 'Marathon', race: '10 km', bib: 8004, start: 'dimanche' })).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1); // only the templates' status, no send
+      expect(pending).toEqual([expect.objectContaining({ phone: '243812345678', template: 'zaya_dossard_v1', params: ['Grâce', 'Marathon', '10 km', '8004', 'dimanche'] })]);
+
+      fetchMock.mockResolvedValueOnce(templates('APPROVED'))
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ messages: [{ id: 'wamid.2' }] }) });
+      await wa.sendHeld();
+      const body = JSON.parse(fetchMock.mock.calls[2][1].body);
+      expect(body.template.name).toBe('zaya_dossard_v1');
+      expect(pending).toHaveLength(0);
+    });
+
+    it('holds it too when Meta answers « not approved » (132001), and keeps it until approved', async () => {
+      const wa = new WhatsappService(withWaba, prisma);
+      await wa.optIn('0812345678', 'race');
+      fetchMock.mockReset()
+        .mockResolvedValueOnce({ ok: false, json: async () => ({}) }) // statuses unknown: the send is tried
+        .mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ error: { code: 132001, message: 'Template name does not exist in the translation' } }) });
+      expect(await wa.sendBib('0812345678', { name: 'G', event: 'E', race: 'R', bib: 1, start: 'S' })).toBe(false);
+      expect(pending).toHaveLength(1);
+      fetchMock.mockResolvedValueOnce(templates('PENDING'));
+      await wa.sendHeld();
+      expect(pending).toHaveLength(1);
+    });
+  });
 });
+

@@ -1433,3 +1433,18 @@ model WhatsappContact {
   updatedAt  DateTime  @updatedAt
 }
 
+
+/// A WhatsApp message held until Meta approves its template (or a send Meta refused for
+/// that reason): sent by the 10-minute job once approved, dropped after 7 days
+model WhatsappPending {
+  id        String   @id @default(uuid())
+  phone     String
+  template  String
+  /// Body parameters, in order
+  params    Json
+  /// The URL button's parameter, if any
+  button    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

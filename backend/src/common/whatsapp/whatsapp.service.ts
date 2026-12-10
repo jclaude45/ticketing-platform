@@ -1,11 +1,21 @@
 import { Global, Injectable, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { normalizeDrcPhone } from '../phone';
 import { WHATSAPP_TEMPLATES, WhatsappTemplateKey } from './whatsapp-templates';
 
 /** Values over this length are cut: Meta refuses long template parameters */
 const PARAM_MAX = 120;
+
+/** How long Meta's answer on the templates is kept before asking again */
+const STATUS_TTL_MS = 10 * 60_000;
+
+/** A message waiting for its template longer than this is dropped */
+const PENDING_MAX_AGE_MS = 7 * 24 * 3600_000;
+
+/** Meta's « template missing in this language or not approved » */
+const TEMPLATE_NOT_READY = 132001;
 
 /**
  * Tickets and bibs on WhatsApp, through Kapso (official WhatsApp Business API). Off until
@@ -16,6 +26,7 @@ const PARAM_MAX = 120;
 @Injectable()
 export class WhatsappService {
   private readonly logger = new Logger(WhatsappService.name);
+  private statuses: { at: number; byName: Map<string, string> } | null = null;
 
   constructor(
     private readonly config: ConfigService,
@@ -72,12 +83,79 @@ export class WhatsappService {
     return this.send(phone, 'bib', [v.name, v.event, v.race, String(v.bib), v.start]);
   }
 
+  /**
+   * Status of each template as Meta has it (APPROVED, PENDING…), asked again every 10 minutes;
+   * null when it cannot be known (no account id, Kapso unreachable): then the send is tried
+   */
+  private async templateStatuses(fresh = false): Promise<Map<string, string> | null> {
+    if (!fresh && this.statuses && Date.now() - this.statuses.at < STATUS_TTL_MS) return this.statuses.byName;
+    const waba = this.config.get<string>('kapso.businessAccountId');
+    if (!waba) return null;
+    try {
+      const base = this.config.get<string>('kapso.baseUrl')!.replace(/\/+$/, '');
+      const res = await fetch(`${base}/${encodeURIComponent(waba)}/message_templates?limit=100&fields=name,status,language`, {
+        headers: { 'X-API-Key': this.config.get<string>('kapso.apiKey')!, Accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return null;
+      const json: any = await res.json();
+      const byName = new Map<string, string>(
+        (json?.data ?? []).filter((t: any) => !t.language || t.language === 'fr').map((t: any) => [t.name, t.status]),
+      );
+      this.statuses = { at: Date.now(), byName };
+      return byName;
+    } catch {
+      return null;
+    }
+  }
+
   /** Sends a template; true once Kapso took it. Never throws. */
   private async send(rawPhone: string | null | undefined, key: WhatsappTemplateKey, params: string[], buttonParam?: string): Promise<boolean> {
     if (!this.enabled) return false;
     const phone = WhatsappService.phoneKey(rawPhone);
     if (!phone || !(await this.optedIn(phone).catch(() => false))) return false;
-    const template = WHATSAPP_TEMPLATES[key];
+    const name = WHATSAPP_TEMPLATES[key].name;
+    // Not approved by Meta yet: kept, and sent by the 10-minute job once it is
+    const status = (await this.templateStatuses())?.get(name);
+    if (status && status !== 'APPROVED') {
+      await this.hold(phone, name, params, buttonParam);
+      return false;
+    }
+    const sent = await this.post(phone, name, params, buttonParam);
+    if (sent === TEMPLATE_NOT_READY) {
+      this.statuses = null;
+      await this.hold(phone, name, params, buttonParam);
+      return false;
+    }
+    return sent === true;
+  }
+
+  private async hold(phone: string, template: string, params: string[], button?: string) {
+    await this.prisma.whatsappPending.create({ data: { phone, template, params, button: button ?? null } })
+      .then(() => this.logger.log(`WhatsApp ${template} held until Meta approves it`))
+      .catch((err) => this.logger.warn(`WhatsApp ${template} not held: ${err.message}`));
+  }
+
+  /** Sends the messages held for templates Meta approved since; drops those over 7 days old */
+  @Cron('*/10 * * * *')
+  async sendHeld() {
+    if (!this.enabled) return;
+    await this.prisma.whatsappPending.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - PENDING_MAX_AGE_MS) } } });
+    const held = await this.prisma.whatsappPending.findMany({ orderBy: { createdAt: 'asc' }, take: 200 });
+    if (!held.length) return;
+    const statuses = await this.templateStatuses(true);
+    if (!statuses) return;
+    for (const m of held) {
+      if (statuses.get(m.template) !== 'APPROVED') continue;
+      // Gone since (opted out): dropped
+      const result = (await this.optedIn(m.phone)) ? await this.post(m.phone, m.template, m.params as string[], m.button ?? undefined) : false;
+      if (result === TEMPLATE_NOT_READY) continue;
+      await this.prisma.whatsappPending.delete({ where: { id: m.id } }).catch(() => undefined);
+    }
+  }
+
+  /** The call to Kapso: true once taken, TEMPLATE_NOT_READY, or false for any other failure */
+  private async post(phone: string, templateName: string, params: string[], buttonParam?: string): Promise<true | false | typeof TEMPLATE_NOT_READY> {
     const clean = (v: string) => {
       // Meta refuses new lines, tabs and runs of spaces in parameters
       const t = (v || '—').replace(/[\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
@@ -88,7 +166,7 @@ export class WhatsappService {
       to: phone,
       type: 'template',
       template: {
-        name: template.name,
+        name: templateName,
         language: { code: 'fr' },
         components: [
           { type: 'body', parameters: params.map((p) => ({ type: 'text', text: clean(p) })) },
@@ -107,13 +185,14 @@ export class WhatsappService {
       const json: any = await res.json().catch(() => null);
       if (!res.ok) {
         const err = json?.error;
-        this.logger.warn(`WhatsApp ${template.name} not sent (${res.status}): ${typeof err === 'string' ? err : err?.message ?? ''}`.trim());
+        if (Number(err?.code) === TEMPLATE_NOT_READY) return TEMPLATE_NOT_READY;
+        this.logger.warn(`WhatsApp ${templateName} not sent (${res.status}): ${typeof err === 'string' ? err : err?.message ?? ''}`.trim());
         return false;
       }
-      this.logger.log(`WhatsApp ${template.name} sent (${json?.messages?.[0]?.id ?? 'no id'})`);
+      this.logger.log(`WhatsApp ${templateName} sent (${json?.messages?.[0]?.id ?? 'no id'})`);
       return true;
     } catch (err) {
-      this.logger.warn(`WhatsApp ${template.name} not sent: ${(err as Error).message}`);
+      this.logger.warn(`WhatsApp ${templateName} not sent: ${(err as Error).message}`);
       return false;
     }
   }
