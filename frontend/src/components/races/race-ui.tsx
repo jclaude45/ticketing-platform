@@ -41,6 +41,9 @@ export function Pill({ cls, children }: { cls: string; children: React.ReactNode
   return <span className={cn('inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold', cls)}>{children}</span>;
 }
 
+/** Where the runners list keeps its filters for the way back from a runner's page */
+export const runnersListKey = (eventId: string) => `zaya-runners-list:${eventId}`;
+
 /** Sub-menu of the « Course » tab: dashboard, races, rules, runners */
 export function RaceNav({ eventId }: { eventId: string }) {
   const pathname = usePathname();
