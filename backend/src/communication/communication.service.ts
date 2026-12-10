@@ -57,6 +57,14 @@ const IMPORTED_DAILY_MAX = 5000;
 /** Messages sent at the same time (as many SMTP connections in the pool) */
 const SEND_CONCURRENCY = 5;
 
+/**
+ * SMS go one at a time, a little over a second apart: the SMS gateway takes about 60 requests
+ * a minute and refuses everything for a while past that. A refusal for speed still comes: the
+ * send waits the pause asked, then goes on with the same person (a few times at most).
+ */
+const SMS_INTERVAL_MS = 1100;
+const SMS_RATE_LIMIT_RETRIES = 3;
+
 const OLD_UNSUBSCRIBE_LINE = 'Pour ne plus en recevoir, répondez à ce message.';
 /** Footer of the predefined templates: "Envoyé avec ZAYA" already signs them */
 const ZAYA_SIGNED = /Envoyé avec\s*<strong[^>]*>ZAYA<\/strong>/;
@@ -855,13 +863,15 @@ export class CommunicationService {
       for (let r = queue.shift(); r && !quota; r = queue.shift()) {
         quota = await this.sendToRecipient(campaign, r);
         if (quota) providerQuota = true;
+        else if (sms && queue.length) await this.pause(SMS_INTERVAL_MS);
         if (++done % 20 === 0) {
           await this.saveProgress(campaign.id);
           quota ??= await this.reputationProblem(organizerId);
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, queue.length) }, worker));
+    const sms = campaign.channel === NotificationChannel.SMS;
+    await Promise.all(Array.from({ length: Math.min(sms ? 1 : SEND_CONCURRENCY, queue.length) }, worker));
 
     const { sent, failed, pending } = await this.saveProgress(campaign.id);
     if (quota) this.logger.error(`Campagne ${campaign.id} arrêtée, limite d'envoi atteinte : ${quota}`);
@@ -894,8 +904,13 @@ export class CommunicationService {
     this.logger.log(`Campagne ${campaign.id}: ${sent} envoyés, ${failed} échoués`);
   }
 
+  /** Waits (a method, so tests can skip the waiting) */
+  pause(ms: number) {
+    return new Promise<void>((r) => setTimeout(r, ms));
+  }
+
   /** Sends one message; returns the provider's refusal when its sending quota is reached */
-  private async sendToRecipient(campaign: any, recipient: any): Promise<string | null> {
+  private async sendToRecipient(campaign: any, recipient: any, attempt = 0): Promise<string | null> {
     const unsubscribe = recipient.email ? this.unsubscribeLinks(campaign.event.organizerId, recipient.email) : null;
     const { body, subject } = this.render(campaign, recipient, unsubscribe?.page);
     const send = async () => {
@@ -925,6 +940,12 @@ export class CommunicationService {
           : { status: RecipientStatus.FAILED, error: 'Coordonnées manquantes' },
       });
     } catch (err) {
+      // Too fast for the SMS gateway: the pause it asks, then the same person again
+      if (err?.retryAfterMs && attempt < SMS_RATE_LIMIT_RETRIES) {
+        this.logger.warn(`Campagne ${campaign.id} : passerelle SMS saturée, reprise dans ${Math.round(err.retryAfterMs / 1000)} s`);
+        await this.pause(err.retryAfterMs);
+        return this.sendToRecipient(campaign, recipient, attempt + 1);
+      }
       // Quota: not this person's fault, they stay pending for the next attempt
       if (isQuotaError(err)) return String(err.message);
       await this.prisma.campaignRecipient.update({

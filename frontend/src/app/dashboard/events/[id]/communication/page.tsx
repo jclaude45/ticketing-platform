@@ -122,6 +122,12 @@ const TYPE_LABELS: Record<CampaignType, string> = {
   CUSTOM: 'Personnalisée',
 };
 
+/** The API's message of a failed call (« Les campagnes SMS sont réservées… »), else `fallback` */
+function serverMessage(err: unknown, fallback: string): string {
+  const m = (err as any)?.response?.data?.message;
+  return (Array.isArray(m) ? m[0] : m) || fallback;
+}
+
 const VARIABLES_HINT = [
   { key: '{{firstName}}', desc: 'Prénom du destinataire' },
   { key: '{{lastName}}', desc: 'Nom du destinataire' },
@@ -1084,14 +1090,19 @@ function NewCampaignModal({
     onSuccess: async (res) => {
       const campaign = (res.data as any).data;
       if (form.sendNow) {
-        await communicationApi.sendCampaign(campaign.id);
-        toast.success('Campagne créée et envoi lancé !');
+        // Created either way: a refused send (plan, credits) leaves it as a draft to send later
+        try {
+          await communicationApi.sendCampaign(campaign.id);
+          toast.success('Campagne créée et envoi lancé !');
+        } catch (err) {
+          toast.error(`Campagne enregistrée, mais l’envoi est refusé : ${serverMessage(err, 'réessayez plus tard')}`, { duration: 10000 });
+        }
       } else {
         toast.success('Campagne créée');
       }
       onCreated();
     },
-    onError: () => toast.error('Erreur lors de la création'),
+    onError: (err) => toast.error(`Création impossible : ${serverMessage(err, 'erreur inattendue')}`),
   });
 
   const channelTemplates = templates.filter(t => t.channel === form.channel);
