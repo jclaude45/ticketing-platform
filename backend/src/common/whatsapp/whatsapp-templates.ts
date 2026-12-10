@@ -1,7 +1,7 @@
 /**
  * WhatsApp message templates of ZAYA (UTILITY, French). Meta approves each one before it can
  * be sent, and an approved template cannot be edited: a change is a new name (_v2…).
- * Submitted by scripts/kapso-templates.ts; sent by WhatsappService.
+ * Submitted by src/common/whatsapp/templates.cli.ts; sent by WhatsappService.
  */
 const SITE = 'https://zaya.live';
 

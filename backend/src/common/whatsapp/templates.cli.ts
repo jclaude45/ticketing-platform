@@ -3,13 +3,14 @@
  * within 24 hours). Needs KAPSO_API_KEY and KAPSO_BUSINESS_ACCOUNT_ID (the WhatsApp Business
  * Account id, from the Kapso dashboard) in the environment.
  *
- *   npx ts-node scripts/kapso-templates.ts           shows what would be sent
- *   npx ts-node scripts/kapso-templates.ts --send    submits them
- *   npx ts-node scripts/kapso-templates.ts --send --only=zaya_billet_app_v2   one of them
+ *   npx ts-node -T src/common/whatsapp/templates.cli.ts           shows what would be sent
+ *   npx ts-node -T src/common/whatsapp/templates.cli.ts --send    submits them
+ *   npx ts-node -T src/common/whatsapp/templates.cli.ts --send --only=zaya_billet_app_v2   one of them
+ *   On the server: docker exec ticketing_backend node dist/common/whatsapp/templates.cli.js --send
  *
  * An approved template cannot be edited: change its name (_v2) in whatsapp-templates.ts.
  */
-import { WHATSAPP_TEMPLATES } from '../src/common/whatsapp/whatsapp-templates';
+import { WHATSAPP_TEMPLATES } from './whatsapp-templates';
 
 const base = (process.env.KAPSO_BASE_URL || 'https://api.kapso.ai/meta/whatsapp/v24.0').replace(/\/+$/, '');
 const apiKey = process.env.KAPSO_API_KEY;

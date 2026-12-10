@@ -1,10 +1,10 @@
 /**
  * Sends a test ticket and a test bib on WhatsApp through the real WhatsappService (local use).
  * The number must have opted in (WhatsappContact). Prints only whether each message went.
- *   npx ts-node -T scripts/whatsapp-test.ts +243…
+ *   npx ts-node -T src/common/whatsapp/test-send.cli.ts +243…
  */
 import { PrismaClient } from '@prisma/client';
-import { WhatsappService } from '../src/common/whatsapp/whatsapp.service';
+import { WhatsappService } from './whatsapp.service';
 
 async function main() {
   const phone = process.argv[2];
