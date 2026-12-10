@@ -10,7 +10,7 @@ import { CreateCampaignDto, UpdateCampaignDto, ScheduleCampaignDto } from './dto
 import { CreateTemplateDto, UpdateTemplateDto } from './dto/create-template.dto';
 import { DEFAULT_TEMPLATES, RACE_REMINDERS, keepIfFilled } from './default-templates';
 import { runnerLinkToken } from '../races/runner-link';
-import { includedText } from '../races/included-names';
+import { runnerExtras } from '../races/runner-sms';
 import { zonedToUtc } from '../common/time-zone';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { esc } from '../common/email/layout';
@@ -72,19 +72,7 @@ const OLD_UNSUBSCRIBE_LINE = 'Pour ne plus en recevoir, répondez à ce message.
 const ZAYA_SIGNED = /Envoyé avec\s*<strong[^>]*>ZAYA<\/strong>/;
 const UNSUBSCRIBE_LINE = '<a href="{{unsubscribeUrl}}" style="color:#6b6b6b;text-decoration:underline;">Se désinscrire</a>';
 
-/**
- * What a runner's message says of the registration and the bib pickup, as plain text (SMS):
- * what the registration includes, and where and when to pick the bib up (on site by default)
- */
-export function runnerExtras(settings: { included?: string[] | null; pickupPlace?: string | null; pickupHours?: string | null } | null) {
-  const included = includedText(settings?.included ?? []);
-  const place = settings?.pickupPlace?.trim();
-  const hours = settings?.pickupHours?.trim();
-  return {
-    included: included || 'voir la page de la course',
-    pickup: place ? [place, hours].filter(Boolean).join(', ') : hours ? `sur place, ${hours}` : 'sur place, le jour de la course',
-  };
-}
+export { runnerExtras } from '../races/runner-sms';
 
 @Injectable()
 export class CommunicationService {

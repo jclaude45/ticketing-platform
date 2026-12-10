@@ -176,6 +176,7 @@ export default function CommunicationPage() {
   const [showNewCampaign, setShowNewCampaign] = useState(false);
   const [editedTemplate, setEditedTemplate] = useState<Template | 'new' | null>(null);
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
+  const [editedCampaign, setEditedCampaign] = useState<Campaign | null>(null);
   const queryClient = useQueryClient();
   // A race: its audience is the confirmed runners, and its J-7 / J-1 messages are scheduled by ZAYA
   const { data: event } = useEvent(eventId);
@@ -506,6 +507,7 @@ export default function CommunicationPage() {
                     onSend={handleSend}
                     onDelete={handleDelete}
                     onView={setSelectedCampaign}
+                    onEdit={setEditedCampaign}
                     isSending={sendMutation.isPending && sendMutation.variables === campaign.id}
                   />
                 ))}
@@ -650,6 +652,18 @@ export default function CommunicationPage() {
         />
       )}
 
+      {editedCampaign && (
+        <EditCampaignModal
+          campaign={editedCampaign}
+          race={race}
+          onClose={() => setEditedCampaign(null)}
+          onSaved={() => {
+            setEditedCampaign(null);
+            queryClient.invalidateQueries({ queryKey: ['campaigns', eventId] });
+          }}
+        />
+      )}
+
       {selectedCampaign && (
         <CampaignStatsModal
           campaign={selectedCampaign}
@@ -668,6 +682,7 @@ function CampaignRow({
   onSend,
   onDelete,
   onView,
+  onEdit,
   isSending,
 }: {
   campaign: Campaign;
@@ -675,12 +690,15 @@ function CampaignRow({
   onSend: (c: Campaign) => void;
   onDelete: (c: Campaign) => void;
   onView: (c: Campaign) => void;
+  onEdit: (c: Campaign) => void;
   isSending: boolean;
 }) {
   const canSend = campaign.status === 'DRAFT' || campaign.status === 'SCHEDULED';
   // Stopped part-way (mail provider's limit, errors): the rest can be sent later
   const left = campaign._count.recipients - campaign.totalSent;
   const canResume = (campaign.status === 'PARTIALLY_SENT' || campaign.status === 'FAILED') && left > 0;
+  // The message can change until everyone has it: the new one goes to those left only
+  const canEdit = canSend || canResume;
 
   return (
     <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 py-4 flex items-start gap-4">
@@ -758,6 +776,15 @@ function CampaignRow({
             <BarChart3 className="h-4 w-4" />
           </button>
         )}
+        {canEdit && (
+          <button
+            onClick={() => onEdit(campaign)}
+            className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+            title={canResume ? 'Modifier le message pour ceux qui ne l’ont pas encore reçu' : 'Modifier'}
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        )}
         {canResume && (
           <button
             onClick={() => onSend(campaign)}
@@ -786,6 +813,117 @@ function CampaignRow({
         >
           <Trash2 className="h-4 w-4" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── EditCampaignModal ────────────────────────────────────────────────────────
+
+/**
+ * Changes a campaign's message before it is sent, or part-way: those who received it keep the
+ * first one, the new one goes to those left (not reached yet, failed, runners confirmed since)
+ */
+function EditCampaignModal({ campaign, race, onClose, onSaved }: {
+  campaign: Campaign;
+  race?: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(campaign.name);
+  const [subject, setSubject] = useState(campaign.subject ?? '');
+  const [body, setBody] = useState(campaign.body);
+  const [busy, setBusy] = useState(false);
+  const started = campaign.status === 'PARTIALLY_SENT' || campaign.status === 'FAILED';
+  const left = campaign._count.recipients - campaign.totalSent;
+  const sms = campaign.channel === 'SMS';
+  const isEmail = campaign.channel === 'EMAIL';
+
+  const save = async (andSend: boolean) => {
+    if (!name.trim() || !body.trim()) { toast.error('Nom et message sont obligatoires'); return; }
+    if (andSend && !confirm(started
+      ? `Envoyer le nouveau message aux ${left} personne(s) qui n’ont pas encore reçu « ${campaign.name} » ?`
+      : `Envoyer « ${name.trim()} » maintenant ?`)) return;
+    setBusy(true);
+    try {
+      await communicationApi.updateCampaign(campaign.id, { name: name.trim(), body, ...(isEmail && { subject }) });
+      if (andSend) {
+        try {
+          const res = await communicationApi.sendCampaign(campaign.id);
+          toast.success(`Envoi lancé — ${(res.data as any).data?.recipientCount ?? left} destinataires`);
+        } catch (err) {
+          toast.error(`Message enregistré, mais l’envoi est refusé : ${serverMessage(err, 'réessayez plus tard')}`, { duration: 10000 });
+        }
+      } else {
+        toast.success('Message enregistré');
+      }
+      onSaved();
+    } catch (err) {
+      toast.error(`Modification impossible : ${serverMessage(err, 'erreur inattendue')}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = 'w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none';
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-800">
+          <h2 className="font-bold text-gray-900 dark:text-white">Modifier la campagne</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1" aria-label="Fermer"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {started && (
+            <p className="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-700 dark:bg-indigo-900/20 dark:text-indigo-300">
+              {campaign.totalSent} personne(s) ont déjà reçu cette campagne : elles ne recevront rien de plus.
+              Le nouveau message ira aux <strong>{left}</strong> autres{race ? ', et aux coureurs confirmés depuis' : ''}
+              {campaign.totalFailed > 0 ? ` (dont ${campaign.totalFailed} dont l’envoi a échoué)` : ''}.
+            </p>
+          )}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Nom de la campagne</label>
+            <input value={name} onChange={e => setName(e.target.value)} maxLength={150} className={field} />
+          </div>
+          {isEmail && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Objet</label>
+              <input value={subject} onChange={e => setSubject(e.target.value)} maxLength={200} className={field} />
+            </div>
+          )}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Message</label>
+            {race && sms && (
+              <button
+                type="button"
+                onClick={() => setBody(RUNNER_SMS)}
+                className="mb-2 rounded-full border border-indigo-300 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 hover:border-indigo-500 dark:bg-gray-800 dark:text-indigo-300"
+              >
+                Utiliser le message type coureurs
+              </button>
+            )}
+            <textarea value={body} onChange={e => setBody(e.target.value)} rows={isEmail ? 14 : 7} className={cn(field, 'font-mono resize-none')} />
+            {!isEmail && (
+              <p className={`text-xs mt-1 ${body.length > 1000 ? 'text-red-600' : 'text-gray-400'}`}>
+                {body.length} caractères{sms && body.length > 0 && ` · ${smsParts(body)} SMS par destinataire (avant les variables)`}
+                {body.length > 1000 && ' · 1000 au plus'}
+              </p>
+            )}
+            {race && (
+              <p className="mt-1 text-xs text-gray-400">Variables : {RACE_VARIABLES_HINT.map(v => v.key).join(' ')}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-6 py-4 dark:border-gray-800">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-900 dark:text-gray-300">Annuler</button>
+          <button type="button" onClick={() => save(false)} disabled={busy} className="rounded-full border border-gray-300 px-4 py-2 text-sm font-medium text-gray-800 hover:border-gray-500 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200">
+            Enregistrer
+          </button>
+          <button type="button" onClick={() => save(true)} disabled={busy || (started && left <= 0 && !race)} className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            {started ? `Enregistrer et envoyer aux ${left} restants` : 'Enregistrer et envoyer'}
+          </button>
+        </div>
       </div>
     </div>
   );

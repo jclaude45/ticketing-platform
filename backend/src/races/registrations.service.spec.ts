@@ -145,4 +145,47 @@ describe('RegistrationsService.sendConfirmations', () => {
     expect(mail.html).toContain('+243 89 123 4567');
     expect(mail.text).toContain('connectez-vous avec le numéro +243 89 123 4567');
   });
+
+  it('texts each confirmed runner their bib, what is included, the pickup and their own link, within 2 SMS', async () => {
+    process.env.ACCREDITATION_HMAC_SECRET = 'test-secret';
+    const { smsSegments, toGsm } = jest.requireActual('../common/sms/gsm');
+    const { runnerLinkToken } = jest.requireActual('./runner-link');
+    const prisma: any = {
+      participant: { findMany: jest.fn().mockResolvedValue([
+        { id: '3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f', eventId: 'ev', email: 'g@example.com', phone: '243891234567', firstName: 'Grâce', bibNumber: 2045, race: { name: 'Semi-marathon', startAt: new Date('2027-06-13T04:30:00Z') } },
+        { id: 'p2', eventId: 'ev', email: 'x@example.com', phone: '243891234568', firstName: 'Paul', bibNumber: null, race: { name: '10 km', startAt: new Date() } },
+      ]) },
+      event: { findUniqueOrThrow: jest.fn().mockResolvedValue({
+        name: 'Marathon de Kinshasa', venue: 'Boulevard', city: 'Kinshasa', timeZone: 'Africa/Kinshasa',
+        raceSettings: { included: ['MEDAL', 'TIMING_CHIP', 'TSHIRT', 'REFRESHMENTS'], pickupPlace: 'Stade des Martyrs, porte 4', pickupHours: 'Vendredi 11 et samedi 12 juin, 10 h – 18 h' },
+      }) },
+    };
+    const sms: any = { enabled: true, send: jest.fn().mockResolvedValue(undefined) };
+    const config: any = { get: (k: string) => (k === 'frontend.publicUrl' ? 'https://zaya.live' : undefined) };
+    const service = new RegistrationsService(prisma, {} as any, {} as any, config, undefined, undefined, sms);
+    await service.sendConfirmations(['3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f', 'p2']);
+
+    expect(sms.send).toHaveBeenCalledTimes(1); // no bib yet: nothing to say
+    const [to, text] = sms.send.mock.calls[0];
+    expect(to).toBe('+243891234567');
+    expect(text).toBe(
+      'Grâce, dossard 2045 (Semi-marathon) confirmé pour Marathon de Kinshasa. Inclus : médaille, puce de chronométrage, t-shirt, ravitaillements. '
+      + `Retrait : Stade des Martyrs, porte 4, Vendredi 11 et samedi 12 juin, 10 h – 18 h. Dossard et QR : https://zaya.live/r/${runnerLinkToken('3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f')}`,
+    );
+    expect(smsSegments(toGsm(text))).toBe(2);
+  });
+
+  it('a refused SMS does not stop the e-mail', async () => {
+    const prisma: any = {
+      participant: { findMany: jest.fn().mockResolvedValue([{ id: 'p1', eventId: 'ev', email: 'g@example.com', phone: '243891234567', firstName: 'G', bibNumber: 1, tshirtSize: null, race: { name: '5 km', distanceKm: 5, startAt: new Date() } }]) },
+      event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'M', venue: 'B', city: 'K', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+    };
+    const sms: any = { enabled: true, send: jest.fn().mockRejectedValue(new Error('Crédits SMS épuisés')) };
+    const service = new RegistrationsService(prisma, {} as any, { generateQRCodeBuffer: jest.fn().mockResolvedValue(Buffer.from('qr')) } as any, { get: () => undefined } as any, undefined, undefined, sms);
+    const sendMail = jest.fn().mockResolvedValue({});
+    (service as any).mailer = { sendMail };
+    await service.sendConfirmations(['p1']);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
 });
+
