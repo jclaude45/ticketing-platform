@@ -22,3 +22,17 @@ describe('runners\' messages', () => {
     }
   });
 });
+
+describe('runner SMS extras', () => {
+  const { runnerExtras } = jest.requireActual('./communication.service');
+
+  it('lists what the registration includes and where the bib is picked up', () => {
+    expect(runnerExtras({ included: ['T-shirt', ' Médaille ', ''], pickupPlace: 'Stade des Martyrs, porte 4', pickupHours: 'Samedi 12 juin, 10 h – 18 h' }))
+      .toEqual({ included: 'T-shirt, Médaille', pickup: 'Stade des Martyrs, porte 4, Samedi 12 juin, 10 h – 18 h' });
+  });
+
+  it('says « sur place » when no address is set', () => {
+    expect(runnerExtras({ included: [], pickupPlace: null, pickupHours: 'dès 5 h' })).toEqual({ included: 'voir la page de la course', pickup: 'sur place, dès 5 h' });
+    expect(runnerExtras(null)).toEqual({ included: 'voir la page de la course', pickup: 'sur place, le jour de la course' });
+  });
+});

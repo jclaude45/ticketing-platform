@@ -62,6 +62,20 @@ const OLD_UNSUBSCRIBE_LINE = 'Pour ne plus en recevoir, répondez à ce message.
 const ZAYA_SIGNED = /Envoyé avec\s*<strong[^>]*>ZAYA<\/strong>/;
 const UNSUBSCRIBE_LINE = '<a href="{{unsubscribeUrl}}" style="color:#6b6b6b;text-decoration:underline;">Se désinscrire</a>';
 
+/**
+ * What a runner's message says of the registration and the bib pickup, as plain text (SMS):
+ * what the registration includes, and where and when to pick the bib up (on site by default)
+ */
+export function runnerExtras(settings: { included?: string[] | null; pickupPlace?: string | null; pickupHours?: string | null } | null) {
+  const included = (settings?.included ?? []).map((x) => x.trim()).filter(Boolean);
+  const place = settings?.pickupPlace?.trim();
+  const hours = settings?.pickupHours?.trim();
+  return {
+    included: included.length ? included.join(', ') : 'voir la page de la course',
+    pickup: place ? [place, hours].filter(Boolean).join(', ') : hours ? `sur place, ${hours}` : 'sur place, le jour de la course',
+  };
+}
+
 @Injectable()
 export class CommunicationService {
   private readonly logger = new Logger(CommunicationService.name);
@@ -436,7 +450,7 @@ export class CommunicationService {
   private async sampleRunnerVars(eventId: string, event: { startDate: Date; timeZone: string }) {
     const race = await this.prisma.race.findFirst({ where: { eventId }, orderBy: { position: 'asc' }, select: { name: true, startAt: true } });
     const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
-    const settings = await this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true } });
+    const settings = await this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true, included: true } });
     return {
       raceName: race?.name ?? 'Votre épreuve',
       raceStart: (race?.startAt ?? event.startDate).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: event.timeZone }),
@@ -446,6 +460,7 @@ export class CommunicationService {
       pickupMapUrl: settings?.pickupMapUrl ?? '',
       raceUrl: `${site}/courses/${eventId}`,
       runnerUrl: `${site}/courses/mes-inscriptions`,
+      ...runnerExtras(settings),
     };
   }
 
@@ -761,7 +776,7 @@ export class CommunicationService {
         where: { id: { in: participantIds } },
         select: { id: true, bibNumber: true, race: { select: { name: true, startAt: true } } },
       }),
-      this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true } }),
+      this.prisma.raceSettings.findUnique({ where: { eventId }, select: { pickupPlace: true, pickupHours: true, pickupMapUrl: true, included: true } }),
     ]);
     const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
     const common = {
@@ -770,6 +785,7 @@ export class CommunicationService {
       pickupMapUrl: settings?.pickupMapUrl ?? '',
       raceUrl: `${site}/courses/${eventId}`,
       runnerUrl: `${site}/courses/mes-inscriptions`,
+      ...runnerExtras(settings),
     };
     return new Map(runners.map(r => [r.id, {
       ...common,
