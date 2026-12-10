@@ -9,6 +9,8 @@ import { Twilio } from 'twilio';
 import { CreateCampaignDto, UpdateCampaignDto, ScheduleCampaignDto } from './dto/create-campaign.dto';
 import { CreateTemplateDto, UpdateTemplateDto } from './dto/create-template.dto';
 import { DEFAULT_TEMPLATES, RACE_REMINDERS, keepIfFilled } from './default-templates';
+import { runnerLinkToken } from '../races/runner-link';
+import { includedText } from '../races/included-names';
 import { zonedToUtc } from '../common/time-zone';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { esc } from '../common/email/layout';
@@ -75,11 +77,11 @@ const UNSUBSCRIBE_LINE = '<a href="{{unsubscribeUrl}}" style="color:#6b6b6b;text
  * what the registration includes, and where and when to pick the bib up (on site by default)
  */
 export function runnerExtras(settings: { included?: string[] | null; pickupPlace?: string | null; pickupHours?: string | null } | null) {
-  const included = (settings?.included ?? []).map((x) => x.trim()).filter(Boolean);
+  const included = includedText(settings?.included ?? []);
   const place = settings?.pickupPlace?.trim();
   const hours = settings?.pickupHours?.trim();
   return {
-    included: included.length ? included.join(', ') : 'voir la page de la course',
+    included: included || 'voir la page de la course',
     pickup: place ? [place, hours].filter(Boolean).join(', ') : hours ? `sur place, ${hours}` : 'sur place, le jour de la course',
   };
 }
@@ -797,6 +799,8 @@ export class CommunicationService {
     };
     return new Map(runners.map(r => [r.id, {
       ...common,
+      // Their own page: bib, pickup QR, what is included, pickup; no SMS code to sign in
+      runnerUrl: `${site}/r/${runnerLinkToken(r.id)}`,
       raceName: r.race.name,
       raceStart: r.race.startAt.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone }),
       bibNumber: r.bibNumber === null ? '' : String(r.bibNumber),

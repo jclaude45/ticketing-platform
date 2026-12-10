@@ -7,12 +7,13 @@ import * as crypto from 'crypto';
  */
 const TOKEN = /^([0-9a-f]{32})([a-z2-7]{12})$/;
 
-function mac(ticketId: string, serialNumber: string): string {
+/** 60-bit HMAC (12 base32 characters) of `message` for a kind of personal link */
+export function linkMac(purpose: string, message: string): string {
   const secret = process.env.ACCREDITATION_HMAC_SECRET
     ?? (process.env.NODE_ENV === 'production' ? null : 'zaya-dev-ticket-link');
-  if (!secret) throw new Error('ACCREDITATION_HMAC_SECRET manquant : lien de billet impossible');
-  const key = crypto.createHmac('sha256', secret).update('ticket-link').digest();
-  const bytes = crypto.createHmac('sha256', key).update(`${ticketId}:${serialNumber}`).digest().subarray(0, 8);
+  if (!secret) throw new Error('ACCREDITATION_HMAC_SECRET manquant : lien personnel impossible');
+  const key = crypto.createHmac('sha256', secret).update(purpose).digest();
+  const bytes = crypto.createHmac('sha256', key).update(message).digest().subarray(0, 8);
   const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
   let bits = 0, value = 0, out = '';
   for (const byte of bytes) {
@@ -24,6 +25,15 @@ function mac(ticketId: string, serialNumber: string): string {
     }
   }
   return out;
+}
+
+function mac(ticketId: string, serialNumber: string): string {
+  return linkMac('ticket-link', `${ticketId}:${serialNumber}`);
+}
+
+/** A uuid from the 32 hex characters of a link, or null */
+export function uuidFromHex(h: string): string {
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 export function ticketLinkToken(ticketId: string, serialNumber: string): string {

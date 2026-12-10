@@ -20,6 +20,7 @@ import { confirmRunners, takeRacePlaces } from './race-orders';
 import { hashToken, takeWaitlistPlace } from './race-waitlist';
 import { formatTime } from './race-results';
 import { bibQrContent } from './race-qr';
+import { participantIdFromRunnerLink } from './runner-link';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
 import { RaceRegisterDto } from './dto/race.dto';
@@ -209,6 +210,49 @@ export class RegistrationsService {
    * « Mes inscriptions »: the runners the account registered and those registered with its
    * number, with their bib and pickup QR once confirmed
    */
+  /**
+   * A registration opened from the runner's personal link (SMS, e-mail): bib, pickup QR,
+   * what is included and the pickup, without signing in. Gone once transferred, deferred or
+   * cancelled (a new registration holds the place then).
+   */
+  async byLink(token: string) {
+    const id = participantIdFromRunnerLink(token);
+    const r = id && await this.prisma.participant.findUnique({
+      where: { id },
+      include: {
+        race: { select: { name: true, distanceKm: true, startAt: true } },
+        result: { select: { status: true, officialMs: true, netMs: true, overallRank: true } },
+      },
+    });
+    if (!r || !['CONFIRMED', 'PENDING_PAYMENT'].includes(r.status)) throw new NotFoundException('Ce lien d’inscription n’est plus valable');
+    const event = await this.prisma.event.findUniqueOrThrow({
+      where: { id: r.eventId },
+      select: {
+        id: true, name: true, venue: true, city: true, timeZone: true, bannerUrl: true,
+        raceSettings: { select: { included: true, pickupPlace: true, pickupHours: true, pickupMapUrl: true, certificateRequired: true, certificateDeadline: true, resultsPublishedAt: true } },
+      },
+    });
+    const s = event.raceSettings;
+    return {
+      status: r.status,
+      firstName: r.firstName,
+      lastName: r.lastName,
+      bibNumber: r.bibNumber,
+      tshirtSize: r.tshirtSize,
+      checkedInAt: r.checkedInAt,
+      race: { name: r.race.name, distanceKm: Number(r.race.distanceKm), startAt: r.race.startAt },
+      event: { id: event.id, name: event.name, venue: event.venue, city: event.city, timeZone: event.timeZone, bannerUrl: event.bannerUrl },
+      included: s?.included ?? [],
+      pickup: s?.pickupPlace || s?.pickupHours ? { place: s.pickupPlace, hours: s.pickupHours, mapUrl: s.pickupMapUrl } : null,
+      certificate: s?.certificateRequired ? { status: r.certificateStatus, deadline: s.certificateDeadline } : null,
+      // The pickup QR, while the bib is still to pick up
+      qr: r.status === ParticipantStatus.CONFIRMED && !r.checkedInAt ? bibQrContent(r.id) : null,
+      result: r.result && s?.resultsPublishedAt
+        ? { status: r.result.status, time: formatTime(r.result.netMs ?? r.result.officialMs), overallRank: r.result.overallRank }
+        : null,
+    };
+  }
+
   async mine(customer: Customer) {
     const runners = await this.prisma.participant.findMany({
       where: { OR: [{ customerId: customer.id }, { phone: customer.phone }], status: { not: ParticipantStatus.CANCELLED } },
