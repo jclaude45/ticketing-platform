@@ -902,6 +902,8 @@ export const publicApi = {
     holderName: string;
     holderEmail: string;
     holderPhone: string;
+    /** The tickets on WhatsApp too (the buyer's opt-in) */
+    whatsapp?: boolean;
     captcha?: string;
     items: { templateId: string; quantity: number }[];
   }) =>
@@ -911,6 +913,8 @@ export const publicApi = {
     holderName: string;
     holderEmail: string;
     holderPhone: string;
+    /** The tickets on WhatsApp too (the buyer's opt-in) */
+    whatsapp?: boolean;
     captcha?: string;
     items: { templateId: string; quantity: number }[];
     merch?: { variantId: string; quantity: number }[];

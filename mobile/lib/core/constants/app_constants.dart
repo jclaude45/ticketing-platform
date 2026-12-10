@@ -38,7 +38,7 @@ class AppConstants {
   // Database
   static const String dbName = 'ticket_scanner.db'; // before 1.1.1: not encrypted, copied once then deleted
   static const String secureDbName = 'zcontrole.db'; // encrypted (SQLCipher)
-  static const int dbVersion = 6; // v2: offline packs + pending_scans.ticket_id; v3: tickets.is_guest; v4: tickets.valid_days; v5: tickets.qr_tag; v6: race bibs
+  static const int dbVersion = 7; // v2: offline packs + pending_scans.ticket_id; v3: tickets.is_guest; v4: tickets.valid_days; v5: tickets.qr_tag; v6: race bibs; v7: rotating QR
 
   // Tables
   static const String eventsTable = 'events';

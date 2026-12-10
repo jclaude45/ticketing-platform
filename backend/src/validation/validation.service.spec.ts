@@ -137,3 +137,75 @@ describe('ValidationService passes and offline times', () => {
     expect(res.results[0].result).toBe('VALID');
   });
 });
+
+// « App only » event: a bought ticket enters with the ZAYA app's code of the moment; a
+// screenshot (old code) or the fixed QR is turned away without touching the ticket
+describe('ValidationService rotating QR', () => {
+  process.env.ACCREDITATION_HMAC_SECRET = 'test-secret';
+  const { ticketRotationKey, rotationCode, rotationStep } = jest.requireActual('../qrcode/ticket-rotation');
+  const ticket = {
+    id: 'tid-3', serialNumber: 'SN-3', eventId: 'e1', status: 'CANCELLED', source: 'ONLINE', createdAt: new Date(0), checkedInAt: null,
+    event: { id: 'e1', name: 'Concert', status: 'PUBLISHED', endDate: new Date(Date.now() + 86400_000), organizerId: 'org', appOnlyTickets: true },
+    template: { name: 'VIP', color: null, validDays: [] },
+  };
+
+  function setup(t: any = ticket) {
+    const anything = () => new Proxy({}, { get: () => jest.fn().mockResolvedValue(undefined) });
+    const prisma: any = {
+      controllerEvent: { findUnique: jest.fn().mockResolvedValue({ acceptedAt: new Date(), event: { id: 'e1' } }) },
+      ticket: { findFirst: jest.fn().mockResolvedValue(t), findUnique: jest.fn().mockResolvedValue(null), update: jest.fn() },
+      keyPair: { findFirst: jest.fn() },
+      scanValidation: { create: jest.fn().mockResolvedValue({ id: 'scan-3' }) },
+      controller: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+    const service = new ValidationService(prisma, anything() as any, { verifyQRCode: jest.fn() } as any, anything() as any, anything() as any);
+    const scan = (qr: string, scannedAt?: Date, synced = false) =>
+      service.scanTicket('ctrl', 'e1', { qrContent: qr } as any, '1.2.3.4', Role.CONTROLLER, scannedAt, synced);
+    return { prisma, scan };
+  }
+  const withCode = (at: Date, serial = ticket.serialNumber) => {
+    const base = JSON.parse(QrcodeService.ticketQrContent(ticket.id, serial));
+    return JSON.stringify({ ...base, r: rotationCode(ticketRotationKey('e1', ticket.id, serial), rotationStep(at)) });
+  };
+
+  it('lets the code of the moment through', async () => {
+    const { scan } = setup();
+    const res: any = await scan(withCode(new Date()));
+    // Past the rotating check: stopped by the ticket's own status
+    expect(res.message).toBe('Ticket has been cancelled');
+  });
+
+  it('refuses the fixed QR and a code over a minute old, without touching the ticket', async () => {
+    const { prisma, scan } = setup();
+    const fixed: any = await scan(QrcodeService.ticketQrContent(ticket.id, ticket.serialNumber));
+    expect(fixed).toMatchObject({ result: ScanResult.INVALID });
+    expect(fixed.message).toContain('app ZAYA');
+    const old: any = await scan(withCode(new Date(Date.now() - 3 * 60_000)));
+    expect(old.message).toContain('QR expiré');
+    expect(prisma.ticket.update).not.toHaveBeenCalled();
+  });
+
+  it('checks an offline scan against the time it happened, and trusts a synced code', async () => {
+    const { scan } = setup();
+    const at = new Date(Date.now() - 20 * 60_000);
+    expect(((await scan(withCode(at), at)) as any).message).toBe('Ticket has been cancelled');
+    expect(((await scan(withCode(new Date(0)), at, true)) as any).message).toBe('Ticket has been cancelled');
+    // Synced without any code (an old ZCONTRÔLE): still refused
+    expect(((await scan(QrcodeService.ticketQrContent(ticket.id, ticket.serialNumber), at, true)) as any).result).toBe(ScanResult.INVALID);
+  });
+
+  it('refuses the code of the former holder after a transfer (new serial)', async () => {
+    const { scan } = setup({ ...ticket, serialNumber: 'SN-3-TABCD' });
+    const base = JSON.parse(QrcodeService.ticketQrContent(ticket.id, 'SN-3-TABCD'));
+    const formerKey = ticketRotationKey('e1', ticket.id, ticket.serialNumber);
+    const res: any = await scan(JSON.stringify({ ...base, r: rotationCode(formerKey, rotationStep()) }));
+    expect(res.message).toContain('QR expiré');
+  });
+
+  it('leaves invitations and other events as they were', async () => {
+    const invitation = setup({ ...ticket, source: 'INVITATION' });
+    expect(((await invitation.scan(QrcodeService.ticketQrContent(ticket.id, ticket.serialNumber))) as any).message).toBe('Ticket has been cancelled');
+    const usual = setup({ ...ticket, event: { ...ticket.event, appOnlyTickets: false } });
+    expect(((await usual.scan(QrcodeService.ticketQrContent(ticket.id, ticket.serialNumber))) as any).message).toBe('Ticket has been cancelled');
+  });
+});

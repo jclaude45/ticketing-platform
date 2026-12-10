@@ -30,6 +30,9 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
   var _busy = false;
   String? _error;
 
+  /// Meta asks for an explicit opt-in: off until switched on
+  var _whatsapp = false;
+
   /// The account's number without +243, as typed in the field
   String _localNumber() {
     final p = ref.read(sessionProvider.notifier).customer?.phone ?? '';
@@ -56,6 +59,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
       widget.order,
       method: _method,
       payerPhone: _method == 'mobile_money' ? ZPhoneField.international(_phone.text) : null,
+      whatsapp: _whatsapp,
     );
     if (mounted) {
       setState(() {
@@ -134,7 +138,9 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
             Text(s.confirmOnPhone, style: zText(ZSize.small, color: ZColors.muted)),
           ] else
             Text(s.cardNote, style: zText(ZSize.body, color: ZColors.muted, height: 1.5)),
-          const SizedBox(height: 22),
+          const SizedBox(height: 14),
+          WhatsappOptIn(value: _whatsapp, onChanged: (v) => setState(() => _whatsapp = v)),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
             decoration: BoxDecoration(
@@ -185,10 +191,11 @@ Future<String?> finishCheckout(
   Order order, {
   required String method,
   String? payerPhone,
+  bool whatsapp = false,
 }) async {
   final CheckoutResult result;
   try {
-    result = await Purchase.checkout(order, method: method, payerPhone: payerPhone);
+    result = await Purchase.checkout(order, method: method, payerPhone: payerPhone, whatsapp: whatsapp);
   } on ApiException catch (e) {
     return e.message;
   }
@@ -200,21 +207,42 @@ Future<String?> finishCheckout(
   // Failed: back on the payment step to try again; paid: « Voir mes billets » leaves it
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (_) => PaymentResultScreen(order: order, reference: result.reference, card: method == 'card'),
+      builder: (_) => PaymentResultScreen(
+        summary: OrderHeader(
+          event: order.event,
+          line: '${S.of(context).ticketCount(order.quantity)} · ${order.category.name}',
+        ),
+        reference: result.reference,
+        card: method == 'card',
+      ),
     ),
   );
   return null;
 }
 
-/// Waits for the payment (polling the server), then says how it ended
+/// Waits for the payment (polling the server), then says how it ended. Serves the tickets and
+/// the race registrations alike: [summary] shows what was bought, [paidText] what comes next.
 class PaymentResultScreen extends ConsumerStatefulWidget {
-  final Order order;
+  final Widget summary;
+  final String? paidTitle;
+  final String? paidText;
+  final String? waitingText;
+  final String? doneLabel;
 
   /// Null for free tickets: already issued
   final String? reference;
   final bool card;
 
-  const PaymentResultScreen({super.key, required this.order, this.reference, this.card = false});
+  const PaymentResultScreen({
+    super.key,
+    required this.summary,
+    this.reference,
+    this.card = false,
+    this.paidTitle,
+    this.paidText,
+    this.waitingText,
+    this.doneLabel,
+  });
 
   @override
   ConsumerState<PaymentResultScreen> createState() => _PaymentResultScreenState();
@@ -229,7 +257,8 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen> {
   void initState() {
     super.initState();
     if (_outcome == PaymentOutcome.paid) {
-      _paid();
+      // Issued at once (free): the wallet is refreshed once this screen is built
+      Future.microtask(() => ref.read(walletProvider.notifier).refresh());
     } else {
       _timer = Timer.periodic(const Duration(seconds: 4), (_) => _check());
     }
@@ -274,9 +303,14 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen> {
         widget.card ? Icons.credit_card_rounded : Icons.phone_iphone_rounded,
         ZColors.orange,
         s.waitingTitle,
-        widget.card ? s.cardNote : s.waitingText,
+        widget.card ? s.cardNote : widget.waitingText ?? s.waitingText,
       ),
-      PaymentOutcome.paid => (Icons.check_rounded, ZColors.green, s.paidTitle, s.paidText),
+      PaymentOutcome.paid => (
+        Icons.check_rounded,
+        ZColors.green,
+        widget.paidTitle ?? s.paidTitle,
+        widget.paidText ?? s.paidText,
+      ),
       PaymentOutcome.failed => (Icons.close_rounded, ZColors.red, s.failedTitle, s.failedText),
     };
     return Scaffold(
@@ -312,14 +346,11 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen> {
                 const CircularProgressIndicator(),
               ],
               const SizedBox(height: 18),
-              OrderHeader(
-                event: widget.order.event,
-                line: '${s.ticketCount(widget.order.quantity)} · ${widget.order.category.name}',
-              ),
+              widget.summary,
               const Spacer(),
               if (_outcome == PaymentOutcome.paid)
                 ZButton(
-                  label: s.seeTickets,
+                  label: widget.doneLabel ?? s.seeTickets,
                   onPressed: () {
                     ref.read(homeTabProvider.notifier).state = HomeTab.tickets;
                     Navigator.of(context).popUntil((r) => r.isFirst);
@@ -337,4 +368,23 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen> {
       ),
     );
   }
+}
+
+/// « Recevoir aussi sur WhatsApp »: the account's number gets its tickets or bibs there too
+class WhatsappOptIn extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String? label;
+
+  const WhatsappOptIn({super.key, required this.value, required this.onChanged, this.label});
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile.adaptive(
+    value: value,
+    onChanged: onChanged,
+    contentPadding: EdgeInsets.zero,
+    activeTrackColor: ZColors.orange,
+    title: Text(label ?? S.of(context).whatsappTickets, style: zText(ZSize.body, weight: ZWeight.semibold)),
+    subtitle: Text(S.of(context).whatsappNote, style: zText(ZSize.small, color: ZColors.muted)),
+  );
 }

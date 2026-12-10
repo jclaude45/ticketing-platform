@@ -156,6 +156,9 @@ export class RaceRegisterDto {
   @ApiPropertyOptional({ description: 'Mobile money number that pays; the account\'s number when left out' })
   @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
 
+  @ApiPropertyOptional({ description: 'The bibs on WhatsApp too: the registering number agrees (Meta\'s opt-in)' })
+  @IsOptional() @IsBoolean() whatsapp?: boolean;
+
   @ApiPropertyOptional({ description: 'Waiting-list invitation: the first runner of its race takes the place held for this account' })
   @IsOptional() @IsString() @MaxLength(100) waitlistToken?: string;
 }

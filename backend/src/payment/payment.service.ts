@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, BadRequestException, NotFoundException, Opt
 import type { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { WhatsappService } from '../common/whatsapp/whatsapp.service';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketGenerationService } from '../tickets/ticket-generation.service';
@@ -47,6 +48,7 @@ export class PaymentService {
     private readonly shop: ShopService,
     private readonly organizerAlerts: OrganizerAlertsService,
     @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly raceQueue?: Queue,
+    @Optional() private readonly whatsapp?: WhatsappService,
   ) {
     this.FLEXPAY_TOKEN = this.config.get<string>('FLEXPAY_TOKEN') || '';
     this.FLEXPAY_MERCHANT = this.config.get<string>('FLEXPAY_MERCHANT') || '';
@@ -56,7 +58,7 @@ export class PaymentService {
    * `payerPhone`: the mobile money number that pays when it is not the ticket holder's (the
    * ZAYA app: tickets go to the account's number, whatever number pays).
    */
-  async initiatePayment(eventId: string, dto: InitiatePaymentDto, ip?: string, opts: { payerPhone?: string } = {}) {
+  async initiatePayment(eventId: string, dto: InitiatePaymentDto, ip?: string, opts: { payerPhone?: string; source?: string } = {}) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
       select: { id: true, name: true, organizerId: true, status: true, startDate: true, endDate: true, timeZone: true, city: true, venue: true, feePayer: true },
@@ -77,6 +79,7 @@ export class PaymentService {
     const holderPhone = normalizeDrcPhone(dto.holderPhone);
     if (!holderPhone) throw new BadRequestException('Numéro de téléphone invalide : utilisez 089…, +24389… ou 89…');
     dto = { ...dto, holderPhone };
+    if (dto.whatsapp) await this.whatsapp?.optIn(holderPhone, opts.source ?? 'site');
     // The ZAYA app's buyers may have no e-mail (their tickets are in the app)
     if (dto.holderEmail) await assertMailDomain(dto.holderEmail);
 
@@ -277,10 +280,13 @@ export class PaymentService {
       where: { id: payment.eventId },
       select: {
         name: true, startDate: true, endDate: true, timeZone: true, city: true, venue: true, address: true, bannerUrl: true,
+        appOnlyTickets: true,
         organizer: { select: { firstName: true, lastName: true, email: true } },
       },
     });
     if (!event) throw new Error('Événement introuvable');
+    // A PDF has a fixed QR: refused at the door of an « app only » event
+    if (event.appOnlyTickets) throw new Error('Billet disponible uniquement dans l’app ZAYA');
 
     const buffer = await this.publicService.buildTicketPdf(ticket, event, payment.holderName, event.bannerUrl, {
       holderEmail: payment.holderEmail,
@@ -597,7 +603,7 @@ export class PaymentService {
       select: {
         id: true, name: true, organizerId: true,
         startDate: true, endDate: true, timeZone: true, city: true, venue: true,
-        address: true, description: true, bannerUrl: true, feePayer: true,
+        address: true, description: true, bannerUrl: true, feePayer: true, appOnlyTickets: true,
         organizer: { select: { firstName: true, lastName: true, email: true } },
       },
     });
@@ -638,7 +644,9 @@ export class PaymentService {
       ticketId: t.id, serialNumber: t.serialNumber,
       templateName: tariffLabel(t.template.name, t.template.validDays), price: Number(t.price),
       // The QR is drawn from ticketId + serialNumber: no image copied into the order
-      currency: t.template.currency, qrCode: null, qrTag: QrcodeService.ticketQrTag(t.id),
+      currency: t.template.currency, qrCode: null,
+      // « App only »: no QR outside the ZAYA app, where it changes every 30 seconds
+      ...(event.appOnlyTickets ? { qrTag: null, appOnly: true } : { qrTag: QrcodeService.ticketQrTag(t.id) }),
     }));
 
     await this.prisma.payment.update({

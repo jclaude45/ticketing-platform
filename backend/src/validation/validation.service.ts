@@ -1,6 +1,7 @@
 import { Injectable, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { rotationCodeValid, rotationRequired } from '../qrcode/ticket-rotation';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { OrganizerAlertsService } from '../notifications/organizer-alerts.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -67,6 +68,8 @@ export class ValidationService {
     callerRole?: Role,
     /** When the scan really happened (offline sync): the "event ended" check uses it */
     scannedAt?: Date,
+    /** Sent by the offline sync: the phone already let the holder in */
+    synced = false,
   ) {
     // ORGANIZER and ADMIN can scan any event they own without being in ControllerEvent table
     const isPrivileged = callerRole === Role.ORGANIZER || callerRole === Role.ADMIN || callerRole === Role.SUPER_ADMIN;
@@ -95,6 +98,8 @@ export class ValidationService {
     let ticketId: string;
     let serialNumber: string;
     let tag: unknown;
+    /** Code of the moment of a rotating QR (ZAYA app, « app only » events) */
+    let rotation: unknown;
     let isLegacyV1 = false;
 
     try {
@@ -104,6 +109,7 @@ export class ValidationService {
         ticketId = raw.id;
         serialNumber = raw.sn;
         tag = raw.t;
+        rotation = raw.r;
       } else {
         // V1 legacy: full payload + RSA signature embedded in QR
         const payloadData = JSON.parse(raw.p);
@@ -127,7 +133,7 @@ export class ValidationService {
       where: { id: ticketId, serialNumber, eventId },
       include: {
         event: {
-          select: { id: true, name: true, status: true, endDate: true, organizerId: true, timeZone: true },
+          select: { id: true, name: true, status: true, endDate: true, organizerId: true, timeZone: true, appOnlyTickets: true },
         },
         template: { select: { name: true, color: true, validDays: true } },
       },
@@ -165,6 +171,22 @@ export class ValidationService {
       return {
         result: ScanResult.FRAUDULENT,
         message: 'Fraudulent ticket detected - invalid cryptographic signature',
+        scanId: scanRecord.id,
+      };
+    }
+
+    // « App only » event: a bought ticket enters with the code of the moment shown by the ZAYA
+    // app. A fixed QR (screenshot, old PDF) is turned away without touching the ticket: its
+    // holder can still come in with the app. A scan synced from an offline phone was checked
+    // there; its time is known only roughly, so the phone's answer stands.
+    if (rotationRequired(ticket.event, ticket) && !(synced && rotation !== undefined)
+      && !rotationCodeValid(eventId, ticket.id, ticket.serialNumber, rotation, scannedAt ?? new Date())) {
+      const scanRecord = await this.recordScan(controllerId, ticket.id, ScanResult.INVALID, dto, ipAddress);
+      return {
+        result: ScanResult.INVALID,
+        message: rotation === undefined
+          ? 'Billet à présenter dans l’app ZAYA : son QR change toutes les 30 secondes (capture ou PDF refusés)'
+          : 'QR expiré : demandez d’ouvrir le billet dans l’app ZAYA (capture d’écran, ou heure du téléphone fausse)',
         scanId: scanRecord.id,
       };
     }
@@ -392,6 +414,7 @@ export class ValidationService {
           undefined,
           callerRole,
           offlineTs ?? undefined,
+          true,
         );
 
         if (result.scanId) {

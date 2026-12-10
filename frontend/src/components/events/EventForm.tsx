@@ -97,6 +97,9 @@ function newTariff(): TariffInput {
   return { _key: crypto.randomUUID(), name: '', price: 0, quantity: 100, color: '#181818', validDays: [] };
 }
 
+/** The ZAYA app is in the stores: « Billets uniquement dans l'app » can be offered */
+const APP_ONLY_AVAILABLE = process.env.NEXT_PUBLIC_ZAYA_APP_AVAILABLE === 'true';
+
 export function EventForm({ event, isEdit, draft }: EventFormProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -135,6 +138,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
           currency: (event as any).currency ?? 'USD',
           feePayer: (event as any).feePayer ?? 'ORGANIZER',
           showAfterEnd: (event as any).showAfterEnd ?? true,
+          appOnlyTickets: (event as any).appOnlyTickets ?? false,
           venue: event.venue,
           address: event.address ?? '',
           city: event.city,
@@ -145,7 +149,7 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
           totalCapacity: event.totalCapacity,
           bannerUrl: event.bannerUrl ?? '',
         }
-      : { totalCapacity: 100, type: 'OTHER', currency: 'USD', feePayer: 'ORGANIZER', showAfterEnd: true, ...(draft?.data?.values ?? {}) },
+      : { totalCapacity: 100, type: 'OTHER', currency: 'USD', feePayer: 'ORGANIZER', showAfterEnd: true, appOnlyTickets: false, ...(draft?.data?.values ?? {}) },
   });
 
   // ── Draft (creation only): saved on the server a moment after each change ──
@@ -446,6 +450,19 @@ export function EventForm({ event, isEdit, draft }: EventFormProps) {
                 </span>
               </span>
             </label>
+            {(APP_ONLY_AVAILABLE || (event as any)?.appOnlyTickets) && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+                <input type="checkbox" {...register('appOnlyTickets' as any)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-black" />
+                <span>
+                  <span className="block text-sm font-semibold text-black dark:text-white">Billets uniquement dans l&apos;app ZAYA</span>
+                  <span className="mt-1 block text-xs text-gray-500">
+                    Contre la revente de captures d&apos;écran : les billets achetés s&apos;affichent dans l&apos;app ZAYA avec un QR code qui change
+                    toutes les 30 secondes, et l&apos;e-mail de commande n&apos;a plus de PDF. Vos contrôleurs ont besoin de ZControle 1.2.2 ou plus récent.
+                    Les invitations gardent leur QR habituel.
+                  </span>
+                </span>
+              </label>
+            )}
             <Field label="Lieu" error={errors.venue?.message} required>
               <input {...register('venue')} placeholder="Ex : Show Buzz" className={inputClass} />
             </Field>

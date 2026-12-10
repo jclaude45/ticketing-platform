@@ -11,6 +11,7 @@ import { publicApi, resolveMediaUrl } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { normalizeDrcPhone, formatDrcPhone } from '@/lib/phone';
 import { suggestMailDomain } from '@/lib/mail-domain';
+import { AppOnlyNotice } from './AppOnlyNotice';
 import { TicketVisual, ExportPDFButton, type TicketData } from './TicketCard';
 import { ProductCard, CartSummary, cartLines, money, variantLabel, type Cart, type ShopCatalog } from './Shop';
 import { StoreButtons } from '@/components/site/StoreButtons';
@@ -33,8 +34,10 @@ export interface CheckoutEvent {
   timeZone?: string;
   /** BUYER: ticket prices already include ZAYA's service fee */
   feePayer?: 'ORGANIZER' | 'BUYER';
+  /** « Billets uniquement dans l'app »: the tickets land in the ZAYA app of this phone number */
+  appOnlyTickets?: boolean;
 }
-interface PurchasedTicket { ticketId: string; serialNumber: string; templateName: string; price: number; currency: string; qrCode?: string | null; qrTag?: string | null }
+interface PurchasedTicket { ticketId: string; serialNumber: string; templateName: string; price: number; currency: string; qrCode?: string | null; qrTag?: string | null; appOnly?: boolean }
 interface MerchOrderSummary {
   code: string; status: string; fulfillment: 'PICKUP' | 'DELIVERY'; total: number; currency: string;
   items: { productName: string; size: string | null; color: string | null; quantity: number }[];
@@ -209,6 +212,8 @@ export function Checkout({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  // Meta asks for an explicit opt-in: unticked until the buyer ticks it
+  const [whatsapp, setWhatsapp] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const [method, setMethod] = useState<Method | null>(null);
   const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('PICKUP');
@@ -272,7 +277,7 @@ export function Checkout({
 
   const mutation = useMutation({
     mutationFn: (): Promise<{ data: unknown }> => {
-      const holder = { holderName: name.trim(), holderEmail: email.trim(), holderPhone: normalizeDrcPhone(phone)! };
+      const holder = { holderName: name.trim(), holderEmail: email.trim(), holderPhone: normalizeDrcPhone(phone)!, whatsapp };
       const captcha = takeCaptcha();
       if (!isPaid) return publicApi.purchaseTicket(event.id, { ...holder, items, captcha });
       return publicApi.initiatePayment(event.id, {
@@ -463,6 +468,15 @@ export function Checkout({
                   <div>
                     <input type="tel" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="Téléphone (089…, +24389… ou 89…)" autoComplete="tel" maxLength={30} aria-invalid={!!phone.trim() && !phoneOk} className={underline} />
                     {phone.trim() && !phoneOk && <p className="mt-1.5 text-xs text-red-600">Numéro invalide : 089…, +24389… ou 89…</p>}
+                    <label className="mt-3 flex cursor-pointer items-start gap-2 text-[14px]">
+                      <input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-black" />
+                      <span>Recevoir aussi mes billets sur WhatsApp, à ce numéro</span>
+                    </label>
+                    {event.appOnlyTickets && (
+                      <p className="mt-2 text-xs text-[#555]">
+                        Billets uniquement dans l&apos;app ZAYA : ils arrivent dans l&apos;app connectée à ce numéro, avec un QR code qui change toutes les 30 secondes. Aucun billet PDF.
+                      </p>
+                    )}
                   </div>
                   {/* honeypot — hidden from people, bots fill it */}
                   <input value={honeypot} onChange={e => setHoneypot(e.target.value)} name="website" tabIndex={-1} autoComplete="off" aria-hidden="true"
@@ -564,7 +578,7 @@ export function Checkout({
               <p className="text-[15px] text-[#555]">
                 Un email de confirmation {result.tickets.length > 0 ? 'avec vos billets ' : ''}a été envoyé à <strong className="text-black">{result.holderEmail}</strong>.
               </p>
-              {result.tickets.length > 0 && (
+              {result.tickets.length > 0 && !result.tickets.some(t => t.appOnly) && (
                 <ExportPDFButton
                   className="mt-3 rounded-full bg-black px-6 py-2.5 text-white hover:bg-black hover:opacity-85"
                   tickets={result.tickets.map((t, i): TicketData => ({
@@ -577,6 +591,9 @@ export function Checkout({
               )}
             </div>
 
+            {result.tickets.some(t => t.appOnly) ? (
+              <AppOnlyNotice count={result.tickets.length} className="mt-8" />
+            ) : (
             <div className="mt-8 space-y-5">
               {result.tickets.map((t, i) => (
                 <div key={t.serialNumber} className="flex justify-center overflow-x-auto">
@@ -589,6 +606,7 @@ export function Checkout({
                 </div>
               ))}
             </div>
+            )}
 
             {result.merchOrder && (
               <div className="mt-8 rounded-2xl bg-[#F7F7F7] p-4">

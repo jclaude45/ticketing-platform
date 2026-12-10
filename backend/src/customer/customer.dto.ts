@@ -46,4 +46,14 @@ export class CheckoutDto {
 
   /** Mobile money number that pays; the account's number when left out */
   @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
+
+  /** The account's number gets the tickets on WhatsApp too (Meta's opt-in) */
+  @IsOptional() @IsBoolean() whatsapp?: boolean;
+}
+
+/** A ticket given to someone else: it goes to their number (and their ZAYA app) */
+export class TransferTicketDto {
+  @IsString() @MaxLength(30) phone: string;
+  /** The new holder's name, printed on the ticket */
+  @IsString() @Length(2, 80) name: string;
 }

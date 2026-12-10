@@ -252,6 +252,157 @@ class S {
     'Tike oyo ekoki kokɔta lisusu te.',
   );
 
+  // Races (« Course » events)
+  String get racesTitle => _l('Épreuves', 'Ba épreuve');
+  String placesLeft(int n) => n == 1
+      ? _l('1 place restante', 'Esika 1 etikali')
+      : _l('$n places restantes', 'Bisika $n etikali');
+  String get raceClosed => _l('Inscriptions fermées', 'Bokomisi ekangami');
+  String fromAge(int n) => _l('Dès $n ans', 'Kobanda mbula $n');
+  String thenPrice(String price, String date) =>
+      _l('Puis $price à partir du $date', 'Sima $price kobanda $date');
+  String get pickupTitle => _l('Retrait des dossards', 'Kozwa ba dossard');
+  String get registerAction => _l('S’inscrire', 'Komikomisa');
+  String get registerTitle => _l('Inscription', 'Bokomisi');
+  String get chooseRace => _l('Choisis ton épreuve', 'Pona épreuve na yo');
+  String get runnerSection => _l('Le coureur', 'Mopoti');
+  String get runnerNote => _l(
+    'Inscris-toi toi-même ou quelqu’un d’autre : son dossard arrive dans tes billets.',
+    'Komikomisa yo moko to moto mosusu : dossard na ye ekoya na batike na yo.',
+  );
+  String get birthDate => _l('Date de naissance', 'Mokolo ya mbotama');
+  String get sex => _l('Sexe', 'Mobali to mwasi');
+  String get female => _l('Femme', 'Mwasi');
+  String get male => _l('Homme', 'Mobali');
+  String get nationality => _l('Nationalité', 'Ekolo');
+  String get otherCountry => _l('Autre pays…', 'Ekolo mosusu…');
+  String get countryCode => _l('Code du pays (ex. : DE)', 'Kode ya ekolo (ndakisa : DE)');
+  String get club => _l('Club', 'Club');
+  String get optional => _l('Facultatif', 'Ezali na esengeli te');
+  String get email => _l('E-mail', 'E-mail');
+  String get runnerPhone => _l('Téléphone du coureur', 'Telefone ya mopoti');
+  String get emergencyName => _l('Contact d’urgence', 'Moto ya kobenga soki likama');
+  String get emergencyHint => _l('Nom et prénom', 'Nkombo');
+  String get emergencyPhone => _l('Son téléphone', 'Telefone na ye');
+  String get tshirt => _l('Taille de t-shirt', 'Bonene ya t-shirt');
+  String get choose => _l('Choisir', 'Pona');
+  String get yes => _l('Oui', 'Iyo');
+  String get no => _l('Non', 'Te');
+  String get fileLater => _l(
+    'Document à envoyer après l’inscription, sur zaya.live.',
+    'Mokanda ya kotinda sima ya bokomisi, na zaya.live.',
+  );
+  String get acceptRules => _l('J’accepte le règlement de la course', 'Nandimi mibeko ya mbangu');
+  String get readRules => _l('Lire le règlement', 'Tanga mibeko');
+  String get rulesTitle => _l('Règlement', 'Mibeko');
+  String get certificateNeeded => _l(
+    'Un certificat médical est demandé : tu l’enverras après l’inscription.',
+    'Basengi mokanda ya monganga : okotinda yango sima ya bokomisi.',
+  );
+  String missing(String label) => _l('« $label » est à remplir', 'Tondisa « $label »');
+  String get invalidEmail => _l('Adresse e-mail invalide', 'E-mail ezali malamu te');
+  String get rulesRequired =>
+      _l('Accepte le règlement pour t’inscrire', 'Ndima mibeko mpo na komikomisa');
+  String get registerFree => _l('Valider l’inscription', 'Ndima bokomisi');
+  String get noRaceOpen => _l(
+    'Les inscriptions ne sont pas ouvertes pour l’instant.',
+    'Bokomisi efungwami te sikoyo.',
+  );
+  String get registeredTitle => _l('Tu es inscrit !', 'Okomisami!');
+  String registeredText(int? bib) => bib == null
+      ? _l(
+          'Ton dossard est dans « Billets », avec le QR de retrait. Un e-mail de confirmation part aussi au coureur.',
+          'Dossard na yo ezali na « Batike », na QR ya kozwa yango. E-mail ekokende epai ya mopoti.',
+        )
+      : _l(
+          'Dossard n° $bib : il est dans « Billets », avec le QR de retrait. Un e-mail de confirmation part aussi au coureur.',
+          'Dossard n° $bib : ezali na « Batike », na QR ya kozwa yango. E-mail ekokende epai ya mopoti.',
+        );
+  String get waitingRegText => _l(
+    'Une demande de paiement arrive sur ton téléphone. Valide-la avec ton code mobile money : ton dossard apparaît dès que c’est fait.',
+    'Bosenga ya kofuta ekoya na telefone na yo. Ndima yango na kode ya mobile money : dossard na yo ekomonana.',
+  );
+  String get seeBib => _l('Voir mon dossard', 'Tala dossard na ngai');
+
+  // Bib (wallet)
+  String get bibWord => _l('Dossard', 'Dossard');
+  String get bibTitle => _l('Mon dossard', 'Dossard na ngai');
+  String bibNumber(int n) => _l('N° $n', 'N° $n');
+  String get bibPending => _l('Numéro donné après le paiement', 'Nimero ekopesama sima ya kofuta');
+  String get runner => _l('Coureur', 'Mopoti');
+  String get race => _l('Épreuve', 'Épreuve');
+  String get start => _l('Départ', 'Ebandeli');
+  String get pickupQrNote =>
+      _l('Présente ce QR au retrait des dossards', 'Lakisa QR oyo na esika ya kozwa dossard');
+  String get pickedUp => _l('Dossard retiré', 'Dossard ezwami');
+  String get statusTransferred => _l('Transféré', 'Epesami');
+  String get statusDeferred => _l('Reporté', 'Ezongisami sima');
+  String get statusPendingPayment => _l('Paiement en attente', 'Kofuta ezali kozela');
+  String get toDo => _l('À faire', 'Ya kosala');
+  String certificate(String status) => switch (status) {
+    'TO_PROVIDE' => _l('Certificat médical à envoyer', 'Mokanda ya monganga ya kotinda'),
+    'PENDING' => _l('Certificat en cours de vérification', 'Mokanda ezali kotalelama'),
+    'APPROVED' => _l('Certificat médical validé', 'Mokanda ya monganga endimami'),
+    _ => _l('Certificat refusé : envoies-en un autre', 'Mokanda eboyami : tinda mosusu'),
+  };
+  String filesToSend(int n) => n == 1
+      ? _l('1 document à envoyer', 'Mokanda 1 ya kotinda')
+      : _l('$n documents à envoyer', 'Mikanda $n ya kotinda');
+  String transferPending(String to) =>
+      _l('Transfert en attente vers $to', 'Kopesa ezali kozela epai ya $to');
+  String get manageOnWeb => _l(
+    'Certificat, documents, transfert ou report du dossard : depuis ton espace coureur sur zaya.live, avec le même numéro.',
+    'Mokanda, kopesa to kozongisa dossard sima : na zaya.live, na nimero moko.',
+  );
+  String get openWeb => _l('Ouvrir mon espace coureur', 'Fungola esika na ngai');
+  String get resultTitle => _l('Mon résultat', 'Lifuti na ngai');
+  String rank(int n) => _l('$nᵉ au général', 'Ya $n na bato nyonso');
+  String resultStatus(String status) => switch (status) {
+    'DNF' => _l('Abandon', 'Asilisi te'),
+    'DNS' => _l('Non partant', 'Abandi te'),
+    'DSQ' => _l('Disqualifié', 'Abimisami'),
+    _ => _l('Arrivé', 'Akoki'),
+  };
+
+  // Rotating QR
+  String get liveQr => _l('QR en direct', 'QR ya sikoyo');
+  String nextCode(int s) => _l('Nouveau code dans $s s', 'Kode mosusu na $s s');
+  String get liveQrNote => _l(
+    'Le code change toutes les 30 secondes : une capture d’écran ne passe pas à l’entrée. Ouvre ton billet ici, devant le contrôleur.',
+    'Kode ebongwanaka na sekonde 30 nyonso : foto ya ecran ekoleka te. Fungola tike na yo awa, liboso ya mokɔngɔli.',
+  );
+
+  // WhatsApp
+  String get whatsappTickets => _l('Recevoir aussi mes billets sur WhatsApp', 'Kozwa lisusu batike na WhatsApp');
+  String get whatsappBib => _l('Recevoir aussi le dossard sur WhatsApp', 'Kozwa lisusu dossard na WhatsApp');
+  String get whatsappNote => _l('Au numéro de ton compte.', 'Na nimero ya kɔ́ntɛ na yo.');
+
+  // Copy by SMS
+  String get smsCopy => _l('Recevoir une copie par SMS', 'Kozwa kopi na SMS');
+  String smsCopySent(String phone) =>
+      _l('SMS envoyé au $phone : le lien ouvre ton billet sur n’importe quel téléphone.', 'SMS etindami na $phone : lien efungolaka tike na yo na telefone nyonso.');
+
+  // Ticket transfer
+  String get transferTicket => _l('Transférer ce billet', 'Pesa tike oyo');
+  String get transferTitle => _l('Transférer un billet', 'Kopesa tike');
+  String get transferText => _l(
+    'Le billet passe sur le numéro de la personne : elle le retrouve dans l’app ZAYA en se connectant avec ce numéro, et reçoit un SMS.',
+    'Tike ekokende na nimero ya moto yango : akomona yango na app ZAYA soki akɔti na nimero yango, mpe akozwa SMS.',
+  );
+  String get transferWarning => _l(
+    'C’est définitif : ton QR actuel ne marchera plus, ni celui reçu par e-mail.',
+    'Ekozonga te : QR na yo ya sikoyo ekosala lisusu te, ata oyo ya e-mail.',
+  );
+  String get recipientName => _l('Nom de la personne', 'Nkombo ya moto');
+  String get recipientNameHint => _l('Prénom et nom', 'Nkombo mobimba');
+  String get recipientPhone => _l('Son numéro', 'Nimero na ye');
+  String get transferAction => _l('Transférer', 'Pesa');
+  String transferConfirm(String name, String phone) => _l(
+    'Transférer ce billet à $name ($phone) ? Tu ne pourras pas annuler.',
+    'Kopesa tike oyo na $name ($phone)? Okozongisa yango te.',
+  );
+  String transferred(String name) => _l('Billet transféré à $name', 'Tike epesami na $name');
+
   // Profile
   String get profileTitle => _l('Mon profil', 'Profil na ngai');
   String get profileSignedOut => _l(

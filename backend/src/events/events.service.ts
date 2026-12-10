@@ -35,6 +35,16 @@ function checkedTimeZone(tz: string | undefined): string | null {
   return tz;
 }
 
+/**
+ * « Billets uniquement dans l'app » needs the ZAYA app in the stores: until ZAYA_APP_AVAILABLE
+ * is true on the server, buyers could not get in, so the option cannot be turned on.
+ */
+function assertAppOnlyAvailable(appOnlyTickets?: boolean) {
+  if (appOnlyTickets && process.env.ZAYA_APP_AVAILABLE !== 'true') {
+    throw new BadRequestException('« Billets uniquement dans l’app » sera disponible dès que l’app ZAYA sera sur les stores');
+  }
+}
+
 @Injectable()
 export class EventsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(EventsService.name);
@@ -87,6 +97,7 @@ export class EventsService implements OnApplicationBootstrap {
       throw new BadRequestException('La fin doit venir après le début (le même jour, c\'est possible)');
     }
     await this.subscriptionService.checkEventCreation(organizerId);
+    assertAppOnlyAvailable(dto.appOnlyTickets);
     const bannerUrl = await this.storeBanner(dto.bannerUrl);
 
     const event = await this.prisma.event.create({
@@ -108,6 +119,7 @@ export class EventsService implements OnApplicationBootstrap {
         ...(dto.currency && { currency: dto.currency }),
         ...(dto.feePayer && { feePayer: dto.feePayer }),
         ...(dto.showAfterEnd !== undefined && { showAfterEnd: dto.showAfterEnd }),
+        ...(dto.appOnlyTickets !== undefined && { appOnlyTickets: dto.appOnlyTickets }),
         // Clients that send no zone (the ZAYA Core app) type their times in Kinshasa time
         timeZone: checkedTimeZone(dto.timeZone) ?? DEFAULT_TIME_ZONE,
         bannerUrl,
@@ -246,6 +258,7 @@ export class EventsService implements OnApplicationBootstrap {
         throw new BadRequestException(`Le départ de « ${outside.name} » doit rester pendant l'événement : modifiez l'épreuve d'abord`);
       }
     }
+    assertAppOnlyAvailable(dto.appOnlyTickets && !event.appOnlyTickets);
     const bannerUrl = await this.storeBanner(dto.bannerUrl);
 
     const updated = await this.prisma.event.update({
@@ -266,6 +279,7 @@ export class EventsService implements OnApplicationBootstrap {
         ...(dto.currency && { currency: dto.currency }),
         ...(dto.feePayer && { feePayer: dto.feePayer }),
         ...(dto.showAfterEnd !== undefined && { showAfterEnd: dto.showAfterEnd }),
+        ...(dto.appOnlyTickets !== undefined && { appOnlyTickets: dto.appOnlyTickets }),
         ...(dto.timeZone !== undefined && { timeZone: checkedTimeZone(dto.timeZone) ?? DEFAULT_TIME_ZONE }),
         ...(bannerUrl !== undefined && { bannerUrl }),
       },
@@ -288,6 +302,12 @@ export class EventsService implements OnApplicationBootstrap {
       for (const r of reminders) {
         await this.prisma.notificationCampaign.update({ where: { id: r.id }, data: { scheduledAt: new Date(r.scheduledAt!.getTime() + shift) } });
       }
+    }
+
+    // « App only » switched: the controllers' offline copies take every ticket again (they
+    // follow changes by date), with or without the rotating code
+    if (dto.appOnlyTickets !== undefined && dto.appOnlyTickets !== event.appOnlyTickets) {
+      await this.prisma.ticket.updateMany({ where: { eventId: id }, data: { updatedAt: new Date() } });
     }
 
     // New capacity or dates: the invitation seats beyond the tariffs follow

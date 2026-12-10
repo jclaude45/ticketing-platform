@@ -77,7 +77,7 @@ export interface MyRegistration {
   } | null;
 }
 
-export type PayChoice = { paymentMethod?: 'mobile_money' | 'card'; payerPhone?: string };
+export type PayChoice = { paymentMethod?: 'mobile_money' | 'card'; payerPhone?: string; /** The bibs on WhatsApp too (opt-in) */ whatsapp?: boolean };
 
 export const runnerApi = {
   /** Sends the SMS code; `phone` as typed (089…, +243…) */

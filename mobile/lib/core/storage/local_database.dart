@@ -139,6 +139,7 @@ class LocalDatabase {
         is_guest INTEGER DEFAULT 0,
         valid_days TEXT,
         qr_tag TEXT,
+        rotating INTEGER DEFAULT 0,
         FOREIGN KEY (event_id) REFERENCES ${AppConstants.eventsTable}(id)
       )
     ''');
@@ -237,7 +238,9 @@ class LocalDatabase {
       CREATE TABLE IF NOT EXISTS ${AppConstants.offlinePacksTable} (
         event_id TEXT PRIMARY KEY,
         generated_at TEXT NOT NULL,
-        downloaded_at TEXT NOT NULL
+        downloaded_at TEXT NOT NULL,
+        rotation_key TEXT,
+        rotation_step INTEGER
       )
     ''');
     if (alterPendingScans) {
@@ -251,6 +254,23 @@ class LocalDatabase {
     if (oldVersion < 4) await _upgradeV4(db);
     if (oldVersion < 5) await _upgradeV5(db);
     if (oldVersion < 6) await _createV6(db);
+    if (oldVersion < 7) await _upgradeV7(db);
+  }
+
+  /// v7: rotating QR of « app only » events: the tickets that need the ZAYA app's code of the
+  /// moment, and the event key that checks it. The lists already on the phone are forgotten:
+  /// the next sync downloads them in full.
+  Future<void> _upgradeV7(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(${AppConstants.ticketsTable})');
+    if (cols.isNotEmpty && !cols.any((c) => c['name'] == 'rotating')) {
+      await db.execute('ALTER TABLE ${AppConstants.ticketsTable} ADD COLUMN rotating INTEGER DEFAULT 0');
+    }
+    final packCols = await db.rawQuery('PRAGMA table_info(${AppConstants.offlinePacksTable})');
+    if (!packCols.any((c) => c['name'] == 'rotation_key')) {
+      await db.execute('ALTER TABLE ${AppConstants.offlinePacksTable} ADD COLUMN rotation_key TEXT');
+      await db.execute('ALTER TABLE ${AppConstants.offlinePacksTable} ADD COLUMN rotation_step INTEGER');
+    }
+    await db.delete(AppConstants.offlinePacksTable);
   }
 
   /// v5: ZAYA's QR tag of guest tickets (a guest let in by name sends it like a scanned QR).
@@ -385,6 +405,8 @@ class LocalDatabase {
     List<Map<String, dynamic>> tickets, {
     required bool full,
     required String generatedAt,
+    /// « App only » event: base64 key of the rotating codes and their step in seconds
+    ({String key, int step})? rotation,
   }) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -418,6 +440,7 @@ class LocalDatabase {
             // 'YYYY-MM-DD' days, comma separated; empty = the whole event
             'valid_days': (t['validDays'] as List<dynamic>?)?.join(',') ?? '',
             'qr_tag': t['qrTag'],
+            'rotating': t['rotating'] == true ? 1 : 0,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
@@ -425,7 +448,13 @@ class LocalDatabase {
       await batch.commit(noResult: true);
       await txn.insert(
         AppConstants.offlinePacksTable,
-        {'event_id': eventId, 'generated_at': generatedAt, 'downloaded_at': DateTime.now().toUtc().toIso8601String()},
+        {
+          'event_id': eventId,
+          'generated_at': generatedAt,
+          'downloaded_at': DateTime.now().toUtc().toIso8601String(),
+          'rotation_key': rotation?.key,
+          'rotation_step': rotation?.step,
+        },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     });
