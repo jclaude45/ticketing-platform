@@ -22,10 +22,13 @@ import { formatTime } from './race-results';
 import { bibQrContent } from './race-qr';
 import { participantIdFromRunnerLink, runnerLinkToken } from './runner-link';
 import { fillRunnerSms, runnerExtras } from './runner-sms';
-import { SmsService } from '../common/sms/sms.service';
+import { SmsService, SmsUnavailableError } from '../common/sms/sms.service';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
 import { RaceRegisterDto } from './dto/race.dto';
+
+/** The ways a runner gets their bib details */
+export type RunnerChannel = 'sms' | 'email' | 'whatsapp';
 
 /** Runners still holding a place or registered: the ones a duplicate is checked against */
 const ACTIVE = [ParticipantStatus.PENDING_PAYMENT, ParticipantStatus.CONFIRMED];
@@ -347,13 +350,26 @@ export class RegistrationsService {
     });
   }
 
-  /** Each confirmed runner gets their bib number and pickup QR by e-mail */
-  async sendConfirmations(participantIds: string[]) {
+  /** Waits (a method, so tests can skip the waiting) */
+  pause(ms: number) {
+    return new Promise<void>((r) => setTimeout(r, ms));
+  }
+
+  /**
+   * Each confirmed runner gets their bib by SMS (bib, what is included, pickup, personal link),
+   * on WhatsApp (when their number opted in) and by e-mail (with the pickup QR); `channels`
+   * picks some (a resend from the runners list). Each one received is dated on the runner.
+   * SMS go a little over a second apart (the gateway takes about 60 a minute).
+   */
+  async sendConfirmations(participantIds: string[], channels: RunnerChannel[] = ['sms', 'email', 'whatsapp']) {
+    const outcome: Record<RunnerChannel, { sent: number; failed: number; error?: string }> = {
+      sms: { sent: 0, failed: 0 }, email: { sent: 0, failed: 0 }, whatsapp: { sent: 0, failed: 0 },
+    };
     const runners = await this.prisma.participant.findMany({
       where: { id: { in: participantIds }, status: ParticipantStatus.CONFIRMED },
       include: { race: { select: { name: true, distanceKm: true, startAt: true } } },
     });
-    if (!runners.length) return;
+    if (!runners.length) return outcome;
     const event = await this.prisma.event.findUniqueOrThrow({
       where: { id: runners[0].eventId },
       select: {
@@ -361,39 +377,74 @@ export class RegistrationsService {
         raceSettings: { select: { certificateRequired: true, certificateDeadline: true, included: true, pickupPlace: true, pickupHours: true } },
       },
     });
+    const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
+    const linkOf = (id: string) => `${site}/r/${runnerLinkToken(id)}`;
+    // A date not saved never stops the sends
+    const mark = async (id: string, field: 'confirmSmsAt' | 'confirmEmailAt' | 'confirmWhatsappAt') => {
+      try {
+        await this.prisma.participant.update({ where: { id }, data: { [field]: new Date() } });
+      } catch (err) {
+        this.logger.warn(`Confirmation date not saved for runner ${id}: ${(err as Error).message}`);
+      }
+    };
+
     // By SMS: bib, what is included, the pickup and their personal link (no SMS code to open it)
-    if (this.sms?.enabled) {
-      const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
+    if (channels.includes('sms') && this.sms?.enabled) {
       const extras = runnerExtras(event.raceSettings);
-      for (const r of runners) {
-        if (r.bibNumber == null || !r.phone) continue;
+      const texted = runners.filter((r) => r.bibNumber != null && r.phone);
+      for (const [i, r] of texted.entries()) {
         const text = fillRunnerSms({
           firstName: r.firstName, bibNumber: String(r.bibNumber), raceName: r.race.name, eventName: event.name,
-          ...extras, runnerUrl: `${site}/r/${runnerLinkToken(r.id)}`,
+          ...extras, runnerUrl: linkOf(r.id),
         });
-        await this.sms.send(`+${r.phone.replace(/^\+/, '')}`, text)
-          .then(() => this.logger.log(`Race SMS sent to runner ${r.id} (bib ${r.bibNumber})`))
-          .catch((err) => this.logger.warn(`Race SMS to runner ${r.id} not sent: ${(err as Error).message}`));
+        let error: string | null = null;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await this.sms.send(`+${r.phone.replace(/^\+/, '')}`, text);
+            error = null;
+            break;
+          } catch (err) {
+            error = (err as Error).message;
+            const wait = (err as SmsUnavailableError).retryAfterMs;
+            if (wait && attempt < 2) { await this.pause(wait); continue; }
+            break;
+          }
+        }
+        if (error) {
+          outcome.sms.failed++;
+          outcome.sms.error = error;
+          this.logger.warn(`Race SMS to runner ${r.id} not sent: ${error}`);
+          // Out of credits: the next ones would be refused too
+          if (/crédit|solde/i.test(error)) break;
+        } else {
+          outcome.sms.sent++;
+          await mark(r.id, 'confirmSmsAt');
+          this.logger.log(`Race SMS sent to runner ${r.id} (bib ${r.bibNumber})`);
+        }
+        if (i < texted.length - 1) await this.pause(1100);
       }
     }
-    // On WhatsApp too, to the runners whose number opted in
-    if (this.whatsapp?.enabled) {
+    // On WhatsApp too, to the runners whose number opted in (held until Meta approves the template)
+    if (channels.includes('whatsapp') && this.whatsapp?.enabled) {
       for (const r of runners) {
         if (r.bibNumber == null) continue;
-        await this.whatsapp.sendBib(r.phone, {
+        const sent = await this.whatsapp.sendBib(r.phone, {
           name: r.firstName, event: event.name, race: r.race.name, bib: r.bibNumber,
           start: r.race.startAt.toLocaleString('fr-FR', { timeZone: event.timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }),
-        });
+        }, r.id);
+        if (sent) outcome.whatsapp.sent++;
       }
     }
+    if (!channels.includes('email')) return outcome;
     if (!this.mailer) {
       this.logger.warn(`Race confirmations not sent (no e-mail server set) for ${runners.length} runner(s)`);
-      return;
+      outcome.email.error = 'E-mails non configurés';
+      return outcome;
     }
-    const site = this.config.get<string>('frontend.publicUrl') || 'https://zaya.live';
     const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('fr-FR', { timeZone: event.timeZone, ...o });
 
     for (const r of runners) {
+      if (!r.email?.trim()) continue;
       const start = fmt(r.race.startAt, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       const qr = await this.qrcode.generateQRCodeBuffer(bibQrContent(r.id), 360);
       const certificate = event.raceSettings?.certificateRequired;
@@ -421,7 +472,8 @@ export class RegistrationsService {
               (certificate
                 ? p(`Un certificat médical est exigé : déposez-le dans « Mes inscriptions »${deadline ? ` avant le ${esc(fmt(deadline, { day: 'numeric', month: 'long', year: 'numeric' }))}` : ''}. Sans certificat validé, le dossard ne peut pas être remis.`)
                 : '') +
-              note(`Retrouvez votre inscription et ce QR code dans « Mes inscriptions » sur ${esc(site.replace(/^https?:\/\//, ''))} ou dans l'application ZAYA : connectez-vous avec le numéro <strong>${esc(formatDrcPhone(r.phone))}</strong>, un code vous est envoyé par SMS.`),
+              p(`Votre dossard, ce QR et le retrait sont aussi sur votre page : <a href="${esc(linkOf(r.id))}" style="color:#111111;font-weight:bold;">${esc(linkOf(r.id).replace(/^https?:\/\//, ''))}</a>`) +
+              note(`Pour le certificat, un transfert ou un report : « Mes inscriptions » sur ${esc(site.replace(/^https?:\/\//, ''))} ou l'application ZAYA, avec le numéro <strong>${esc(formatDrcPhone(r.phone))}</strong> (un code vous est envoyé par SMS).`),
             reason: 'Vous recevez cet e-mail parce que vous êtes inscrit(e) à cette course sur ZAYA.',
           }),
           text: emailText('Inscription confirmée', [
@@ -429,14 +481,20 @@ export class RegistrationsService {
             `Votre inscription à ${event.name} est confirmée : ${r.race.name}, dossard n° ${r.bibNumber}, départ ${start}.`,
             'Présentez le QR code joint au retrait de votre dossard.',
             ...(certificate ? ['Un certificat médical est exigé : déposez-le dans « Mes inscriptions ».'] : []),
-            `Retrouvez votre inscription dans « Mes inscriptions » ou dans l'application ZAYA : connectez-vous avec le numéro ${formatDrcPhone(r.phone)}, un code vous est envoyé par SMS.`,
+            `Votre dossard, ce QR et le retrait : ${linkOf(r.id)}`,
+            `Pour le certificat, un transfert ou un report : « Mes inscriptions » ou l'application ZAYA, avec le numéro ${formatDrcPhone(r.phone)} (un code vous est envoyé par SMS).`,
           ]),
           attachments: [{ filename: `dossard-${r.bibNumber}.png`, content: qr, cid: 'bib-qr', contentType: 'image/png' }],
         });
+        outcome.email.sent++;
+        await mark(r.id, 'confirmEmailAt');
         this.logger.log(`Race confirmation sent to runner ${r.id} (bib ${r.bibNumber})`);
       } catch (err) {
+        outcome.email.failed++;
+        outcome.email.error = (err as Error).message;
         this.logger.warn(`Race confirmation to runner ${r.id} failed: ${(err as Error).message}`);
       }
     }
+    return outcome;
   }
 }

@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Download, FileText, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileText, Loader2, Send, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { money } from '@/components/billing/payout-format';
 import { Pill, dateFr, inputClass } from '@/components/races/race-ui';
-import { apiError, CERTIFICATE_STATUS, racesApi, RUNNER_STATUS, saveBlob, type RunnerDetail } from '@/lib/races';
+import { apiError, CERTIFICATE_STATUS, racesApi, RUNNER_CHANNELS, RUNNER_STATUS, saveBlob, type RunnerChannel, type RunnerDetail } from '@/lib/races';
+import { smsSegments, toGsm } from '@/lib/gsm';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezone';
 import { formatDrcPhone } from '@/lib/phone';
 import { useEvent } from '@/hooks/useEvents';
@@ -179,6 +180,8 @@ export default function RunnerPage() {
             )}
           </section>
 
+          <RunnerMessages eventId={eventId} runner={r} onDone={() => qc.invalidateQueries({ queryKey: ['race-runner', eventId, runnerId] })} />
+
           {r.hasCertificate && (
             <section>
               <h2 className="mb-3 text-xs uppercase tracking-[0.1em] text-gray-400">Certificat médical</h2>
@@ -299,5 +302,119 @@ export default function RunnerPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+/**
+ * The confirmation on each way: received (when) or not, with « Renvoyer » on those missing
+ * (or all of them at once); and an SMS of the organizer to this runner
+ */
+function RunnerMessages({ eventId, runner: r, onDone }: { eventId: string; runner: RunnerDetail; onDone: () => void }) {
+  const [busy, setBusy] = useState<RunnerChannel | 'missing' | 'sms' | null>(null);
+  const [message, setMessage] = useState('');
+  const confirmed = r.status === 'CONFIRMED' && r.bibNumber != null;
+  const reachable = (c: RunnerChannel) => (c === 'email' ? !!r.email?.trim() : c === 'whatsapp' ? r.whatsappAccepted : true);
+  const missing = RUNNER_CHANNELS.filter(c => !r[c.field] && reachable(c.key));
+
+  const notify = async (channels: RunnerChannel[], key: RunnerChannel | 'missing') => {
+    setBusy(key);
+    const done: string[] = [];
+    try {
+      for (const c of channels) {
+        const res = await racesApi.notifyRunner(eventId, r.id, c);
+        if (res.sent) done.push(RUNNER_CHANNELS.find(x => x.key === c)!.label);
+        else if (res.message) toast(res.message, { duration: 8000 });
+      }
+      if (done.length) toast.success(`Confirmation envoyée : ${done.join(', ')}`);
+    } catch (err) {
+      toast.error(apiError(err, 'Envoi impossible'));
+    } finally {
+      setBusy(null);
+      onDone();
+    }
+  };
+
+  const sendSms = async () => {
+    if (!message.trim()) return;
+    setBusy('sms');
+    try {
+      await racesApi.smsRunner(eventId, r.id, message.trim());
+      toast.success('SMS envoyé');
+      setMessage('');
+    } catch (err) {
+      toast.error(apiError(err, 'SMS pas envoyé'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section>
+      <h2 className="mb-3 text-xs uppercase tracking-[0.1em] text-gray-400">Confirmation et messages</h2>
+      {!confirmed ? (
+        <p className="text-sm text-gray-500">La confirmation part une fois l’inscription confirmée, avec un dossard.</p>
+      ) : (
+        <>
+          <ul className="divide-y divide-gray-200 border-y border-gray-200 text-sm dark:divide-gray-800 dark:border-gray-800">
+            {RUNNER_CHANNELS.map(c => {
+              const at = r[c.field];
+              const ok = reachable(c.key);
+              return (
+                <li key={c.key} className="flex items-center justify-between gap-3 py-2.5">
+                  <span>
+                    <span className="font-semibold text-black dark:text-white">{c.label}</span>
+                    <span className={cn('ml-2', at ? 'text-green-700 dark:text-green-400' : ok ? 'text-red-600' : 'text-gray-400')}>
+                      {at ? `reçue le ${new Date(at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                        : !ok ? (c.key === 'email' ? 'pas d’adresse e-mail' : 'numéro qui n’a pas accepté WhatsApp')
+                          : 'pas encore reçue'}
+                    </span>
+                  </span>
+                  {ok && (
+                    <button
+                      type="button"
+                      onClick={() => notify([c.key], c.key)}
+                      disabled={busy !== null}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-xs font-semibold hover:border-black disabled:opacity-50 dark:border-gray-700"
+                    >
+                      {busy === c.key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                      {at ? 'Renvoyer' : 'Envoyer'}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {missing.length > 1 && (
+            <button
+              type="button"
+              onClick={() => notify(missing.map(c => c.key), 'missing')}
+              disabled={busy !== null}
+              className="btn-primary mt-3 gap-2"
+            >
+              {busy === 'missing' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Envoyer sur les canaux manquants ({missing.map(c => c.label).join(', ')})
+            </button>
+          )}
+        </>
+      )}
+
+      <div className="mt-5">
+        <label className="mb-1.5 block text-sm font-medium text-black dark:text-white">Envoyer un SMS à ce coureur</label>
+        <textarea
+          value={message}
+          onChange={e => setMessage(e.target.value)}
+          maxLength={1000}
+          rows={3}
+          placeholder="Votre message (ê, ç, ’ sont remplacés par e, c, ' pour rester en SMS standard)"
+          className={cn(inputClass, 'h-auto py-2.5')}
+        />
+        <div className="mt-2 flex items-center justify-between gap-3">
+          <span className="text-xs text-gray-400">{message.trim() ? `${smsSegments(toGsm(message.trim()))} SMS · au ${formatDrcPhone(r.phone)}` : ''}</span>
+          <button type="button" onClick={sendSms} disabled={busy !== null || !message.trim()} className="btn-primary gap-2">
+            {busy === 'sms' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Envoyer le SMS
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }

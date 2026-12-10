@@ -61,7 +61,20 @@ export interface RunnerRow {
   nationality: string; club: string | null; phone: string; email: string; tshirtSize: string | null;
   race: { id: string; name: string }; status: RunnerStatus; certificateStatus: CertificateStatus;
   checkedInAt: string | null; orderRef: string;
+  /** When they last got their confirmation each way (null: not yet) */
+  confirmSmsAt: string | null; confirmEmailAt: string | null; confirmWhatsappAt: string | null;
+  /** Their number accepted WhatsApp: only then can it reach them */
+  whatsappAccepted: boolean;
 }
+
+export type RunnerChannel = 'sms' | 'email' | 'whatsapp';
+
+/** The ways a runner gets their confirmation, with the date field of each */
+export const RUNNER_CHANNELS: { key: RunnerChannel; label: string; field: 'confirmSmsAt' | 'confirmEmailAt' | 'confirmWhatsappAt' }[] = [
+  { key: 'sms', label: 'SMS', field: 'confirmSmsAt' },
+  { key: 'email', label: 'E-mail', field: 'confirmEmailAt' },
+  { key: 'whatsapp', label: 'WhatsApp', field: 'confirmWhatsappAt' },
+];
 
 export interface RunnerDetail extends Omit<RunnerRow, 'race'> {
   eventId: string; raceId: string; paymentId: string | null; price: number; tierLabel: string;
@@ -79,6 +92,8 @@ export interface RunnerDetail extends Omit<RunnerRow, 'race'> {
 
 export interface RunnerFilters {
   raceId?: string; status?: RunnerStatus; certificate?: CertificateStatus; pickedUp?: 'yes' | 'no'; q?: string; page?: number;
+  /** Confirmed runners who did not get their confirmation this way yet */
+  missing?: RunnerChannel;
 }
 
 const unwrap = <T>(res: { data: any }): T => (res.data?.data ?? res.data) as T;
@@ -114,6 +129,14 @@ export const racesApi = {
     unwrap<{ data: RunnerRow[]; meta: { total: number; page: number; totalPages: number } }>(
       await apiClient.get(`/events/${eventId}/race/runners`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined && v !== '')) }),
     ),
+  /** The confirmation to one runner again, one way */
+  notifyRunner: async (eventId: string, id: string, channel: RunnerChannel) =>
+    unwrap<{ sent: boolean; message?: string }>(await apiClient.post(`/events/${eventId}/race/runners/${id}/notify`, { channel })),
+  /** The confirmation to the runners who did not get it, one way or each way they miss */
+  notifyMissing: async (eventId: string, channel: RunnerChannel | 'all', raceId?: string) =>
+    unwrap<{ queued: Partial<Record<RunnerChannel, number>> }>(await apiClient.post(`/events/${eventId}/race/runners/notify-missing`, { channel, ...(raceId && { raceId }) })),
+  smsRunner: async (eventId: string, id: string, message: string) =>
+    unwrap<{ sent: boolean }>(await apiClient.post(`/events/${eventId}/race/runners/${id}/sms`, { message })),
   runner: async (eventId: string, id: string) => unwrap<RunnerDetail>(await apiClient.get(`/events/${eventId}/race/runners/${id}`)),
   updateRunner: async (eventId: string, id: string, body: { bibNumber?: number; status?: 'CANCELLED' }) =>
     unwrap<RunnerDetail>(await apiClient.patch(`/events/${eventId}/race/runners/${id}`, body)),

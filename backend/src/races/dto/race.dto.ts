@@ -1,5 +1,5 @@
 import {
-  IsString, IsNotEmpty, IsOptional, IsNumber, Min, Max, MaxLength, IsBoolean, IsInt, IsEnum,
+  IsIn, IsString, IsNotEmpty, IsOptional, IsNumber, Min, Max, MaxLength, IsBoolean, IsInt, IsEnum,
   IsArray, ArrayMaxSize, ArrayMinSize, ValidateNested, IsDateString,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -194,6 +194,21 @@ export class UpdateRunnerDto {
   @IsOptional() @IsInt() @Min(1) @Max(10_000_000) bibNumber?: number;
   @ApiPropertyOptional({ enum: ['CANCELLED'] })
   @IsOptional() @IsString() status?: string;
+}
+
+export class NotifyRunnerDto {
+  @ApiProperty({ enum: ['sms', 'email', 'whatsapp'] }) @IsIn(['sms', 'email', 'whatsapp']) channel: 'sms' | 'email' | 'whatsapp';
+}
+
+export class NotifyMissingDto {
+  @ApiProperty({ enum: ['sms', 'email', 'whatsapp', 'all'], description: '« all »: each runner on the ways they did not get it' })
+  @IsIn(['sms', 'email', 'whatsapp', 'all']) channel: 'sms' | 'email' | 'whatsapp' | 'all';
+  @ApiPropertyOptional({ description: 'Only this race' }) @IsOptional() @IsString() raceId?: string;
+}
+
+export class RunnerSmsDto {
+  @ApiProperty({ description: 'The SMS, as typed (sent in the SMS alphabet)' })
+  @IsString() @IsNotEmpty() @MaxLength(1000) message: string;
 }
 
 export class ReviewCertificateDto {

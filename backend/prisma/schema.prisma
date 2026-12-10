@@ -366,6 +366,12 @@ model Participant {
   bibNumber             Int?
   status                ParticipantStatus @default(PENDING_PAYMENT)
   confirmedAt           DateTime?
+  /// Last time the runner got their bib details by SMS, e-mail or WhatsApp (confirmation, its
+  /// resending, or a campaign to the runners): the runners list shows them, and « Renvoyer »
+  /// goes to those without
+  confirmSmsAt          DateTime?
+  confirmEmailAt        DateTime?
+  confirmWhatsappAt     DateTime?
   /// Bib handed over at the pickup desk
   checkedInAt           DateTime?
   /// Medical certificate: file in the private store, the organizer's decision and its reason
@@ -1444,6 +1450,8 @@ model WhatsappPending {
   params    Json
   /// The URL button's parameter, if any
   button    String?
+  /// The runner it is about (a bib message): marked received once sent
+  participantId String?
   createdAt DateTime @default(now())
 
   @@index([createdAt])

@@ -24,6 +24,8 @@ export interface ExpireHoldJob {
 
 export interface ConfirmationJob {
   participantIds: string[];
+  /** Only these ways (a resend from the runners list); all of them otherwise */
+  channels?: ('sms' | 'email' | 'whatsapp')[];
 }
 
 export interface RequestDoneJob {

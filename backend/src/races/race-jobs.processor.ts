@@ -25,7 +25,7 @@ export class RaceJobsProcessor extends WorkerHost {
       case RaceJob.EXPIRE_HOLD:
         return this.payments.expireRaceHold((job.data as ExpireHoldJob).paymentId);
       case RaceJob.CONFIRMATION:
-        return this.registrations.sendConfirmations((job.data as ConfirmationJob).participantIds);
+        return this.registrations.sendConfirmations((job.data as ConfirmationJob).participantIds, (job.data as ConfirmationJob).channels);
       case RaceJob.REQUEST_DONE:
         return this.requests.requestDone(job.data as RequestDoneJob);
       default:

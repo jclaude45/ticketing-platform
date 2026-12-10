@@ -931,6 +931,11 @@ export class CommunicationService {
           ? { status: RecipientStatus.SENT, sentAt: new Date(), error: null }
           : { status: RecipientStatus.FAILED, error: 'Coordonnées manquantes' },
       });
+      // A runner reached by a race campaign: dated on the runners list, by channel
+      if (reached && recipient.participantId) {
+        const field = { SMS: 'confirmSmsAt', EMAIL: 'confirmEmailAt', WHATSAPP: 'confirmWhatsappAt' }[campaign.channel as string];
+        if (field) await this.prisma.participant.update({ where: { id: recipient.participantId }, data: { [field]: new Date() } }).catch(() => undefined);
+      }
     } catch (err) {
       // Too fast for the SMS gateway: the pause it asks, then the same person again
       if (err?.retryAfterMs && attempt < SMS_RATE_LIMIT_RETRIES) {

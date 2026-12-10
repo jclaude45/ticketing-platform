@@ -24,7 +24,7 @@ import { ControllerAccess } from '../common/decorators/controller-access.decorat
 import { CustomerGuard } from '../customer/customer.guard';
 import {
   AcceptTransferDto, BibLookupDto, BibSyncDto, CreateRaceDto, DeferralDto, RaceSettingsDto, RaceRegisterDto, ReplaceTiersDto, ReviewCertificateDto,
-  StartTransferDto, UpdateRaceDto, UpdateRunnerDto,
+  StartTransferDto, UpdateRaceDto, UpdateRunnerDto, NotifyRunnerDto, NotifyMissingDto, RunnerSmsDto,
 } from './dto/race.dto';
 
 /** A runner's file (PDF, JPG, PNG), kept in memory: checked then stored privately */
@@ -385,11 +385,12 @@ export class OrganizerRunnersController {
     @Query('status') status?: ParticipantStatus,
     @Query('certificate') certificate?: CertificateStatus,
     @Query('pickedUp') pickedUp?: 'yes' | 'no',
+    @Query('missing') missing?: 'sms' | 'email' | 'whatsapp',
     @Query('q') q?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    return this.runners.list(eventId, user.id, user.role, { raceId, status, certificate, pickedUp, q, page, limit });
+    return this.runners.list(eventId, user.id, user.role, { raceId, status, certificate, pickedUp, missing, q, page, limit });
   }
 
   @Get('runners/export/timing.csv')
@@ -399,6 +400,30 @@ export class OrganizerRunnersController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${csv.fileName}"`);
     res.send(csv.content);
+  }
+
+  @Post('runners/notify-missing')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiOperation({ summary: 'Send the confirmation this way to the confirmed runners who did not get it yet' })
+  notifyMissing(@Param('eventId') eventId: string, @CurrentUser() user: any, @Body() dto: NotifyMissingDto) {
+    return this.runners.notifyMissing(eventId, user.id, user.role, dto.channel, dto.raceId);
+  }
+
+  @Post('runners/:id/notify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({ summary: 'Send a runner their confirmation again (SMS, e-mail or WhatsApp)' })
+  notifyRunner(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: NotifyRunnerDto) {
+    return this.runners.notifyRunner(eventId, id, user.id, user.role, dto.channel);
+  }
+
+  @Post('runners/:id/sms')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({ summary: 'An SMS of the organizer to one runner' })
+  smsRunner(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: RunnerSmsDto) {
+    return this.runners.smsRunner(eventId, id, user.id, user.role, dto.message);
   }
 
   @Get('runners/:id')
