@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
+import { smsSegments, toGsm } from '@/lib/gsm';
 import {
   ArrowLeft,
   Mail,
@@ -151,21 +152,20 @@ const RACE_VARIABLES_HINT = [
 ];
 
 /**
- * Ready-made SMS to the runners. Only GSM characters (no ç, ê, ô, °, ’): each SMS part then
- * holds 160 characters instead of 70
+ * Ready-made SMS to the runners: short (the start, the certificate and the rest are on their
+ * page behind the link), so it stays within 2 SMS with a long pickup and list of what is
+ * included. Every SMS is sent in the SMS alphabet (ê → e, – → -…): 153 characters a part
  */
 const RUNNER_SMS =
-  'Bonjour {{firstName}}, votre inscription à {{eventName}} est confirmée : {{raceName}}, dossard {{bibNumber}}, départ {{raceStart}}. ' +
-  "L'inscription comprend : {{included}}. Retrait du dossard : {{pickup}}. Infos : {{runnerUrl}}";
+  '{{firstName}}, dossard {{bibNumber}} ({{raceName}}) confirmé pour {{eventName}}. ' +
+  'Inclus : {{included}}. Retrait : {{pickup}}. Dossard et QR : {{runnerUrl}}';
 
-/** Characters of the GSM alphabet: a text made only of them fits 160 per SMS, otherwise 70 */
-const GSM_CHARS = /^[A-Za-z0-9 \n\r@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
-
-/** How many SMS one text takes (before variables are filled in): long ones are sent in parts */
+/**
+ * How many SMS one text takes (before variables are filled in), once ZAYA has brought it back
+ * into the SMS alphabet as it does on sending (ê → e, ’ → ', – → -…)
+ */
 function smsParts(text: string): number {
-  const gsm = GSM_CHARS.test(text);
-  const [single, part] = gsm ? [160, 153] : [70, 67];
-  return text.length <= single ? 1 : Math.ceil(text.length / part);
+  return smsSegments(toGsm(text));
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -1293,7 +1293,7 @@ function NewCampaignModal({
             )}
             {!isEmail ? (
               <p className={`text-xs mt-1 ${form.body.length > 1000 ? 'text-red-600' : 'text-gray-400'}`}>
-                {form.body.length} caractères{form.channel === 'SMS' && form.body.length > 0 && ` · ${smsParts(form.body)} SMS par destinataire`}
+                {form.body.length} caractères{form.channel === 'SMS' && form.body.length > 0 && ` · ${smsParts(form.body)} SMS par destinataire (avant les variables ; ê, ç, ’, – deviennent e, c, ', - à l’envoi)`}
                 {form.body.length > 1000 && ' · 1000 au plus'}
               </p>
             ) : (

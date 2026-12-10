@@ -1,6 +1,7 @@
 import { Global, Injectable, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { toInternationalPhone } from '../phone';
+import { toGsm } from './gsm';
 
 /** Longest text the gateway takes (it splits it into several SMS past 160 characters) */
 export const SMS_MAX_LENGTH = 1000;
@@ -72,7 +73,8 @@ export class SmsService {
   async send(to: string, message: string, opts: { marketing?: boolean } = {}): Promise<void> {
     const phone = toInternationalPhone(to);
     if (!phone) throw new Error('Numéro de téléphone invalide (format attendu : +243 81 234 5678)');
-    const text = message.trim();
+    // In the SMS alphabet: one ê or ’ would send it all as Unicode, about twice the SMS
+    const text = toGsm(message).trim();
     if (!text) throw new Error('Message vide');
     if (text.length > SMS_MAX_LENGTH) throw new Error(`Message trop long pour un SMS (${text.length} caractères, ${SMS_MAX_LENGTH} au plus)`);
     const twilio = this.twilio;
