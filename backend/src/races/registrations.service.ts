@@ -414,8 +414,8 @@ export class RegistrationsService {
           outcome.sms.failed++;
           outcome.sms.error = error;
           this.logger.warn(`Race SMS to runner ${r.id} not sent: ${error}`);
-          // Out of credits: the next ones would be refused too
-          if (/crédit|solde/i.test(error)) break;
+          // Out of credits, or the provider out of stock: the next ones would be refused too
+          if (/crédit|solde|stock/i.test(error)) break;
         } else {
           outcome.sms.sent++;
           await mark(r.id, 'confirmSmsAt');

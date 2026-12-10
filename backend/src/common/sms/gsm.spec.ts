@@ -28,3 +28,20 @@ describe('SMS in the GSM alphabet', () => {
     expect(smsSegments('ê'.repeat(71))).toBe(2);
   });
 });
+
+describe('Elongo refusals', () => {
+  const { SmsService } = jest.requireActual('./sms.service');
+  const config: any = { get: (k: string) => ({ 'sms.key': 'k', 'sms.url': 'https://sms.example' } as Record<string, string>)[k] };
+  const answer = (status: number, body: any) => ({ ok: status < 300, status, json: async () => body });
+
+  it('tells the provider out of stock apart from this account out of credits', async () => {
+    const service = new SmsService(config);
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as any;
+    fetchMock.mockResolvedValueOnce(answer(200, { data: { access_token: 't' } }))
+      .mockResolvedValueOnce(answer(400, { success: false, type: 'provider', message: 'Stock SMS du fournisseur insuffisant. Contactez ElongoCrea.' }));
+    await expect(service.send('+243891234567', 'Bonjour')).rejects.toThrow('n’a plus de stock chez son opérateur');
+    fetchMock.mockResolvedValueOnce(answer(400, { success: false, type: 'account', message: 'Solde insuffisant' }));
+    await expect(service.send('+243891234567', 'Bonjour')).rejects.toThrow('Crédits SMS épuisés sur le compte Elongo');
+  });
+});

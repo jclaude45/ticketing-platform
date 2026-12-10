@@ -99,7 +99,9 @@ export class SmsService {
       this.logger.error(`SMS refusés par Elongo (${res.status}${type ? ` ${type}` : ''}) : ${res.body?.message ?? ''}`);
       throw new SmsUnavailableError(
         res.status === 429 ? 'Trop d’envois SMS en même temps : réessayez dans quelques minutes'
-          : 'Crédits SMS épuisés : l’envoi reprendra après la recharge du compte SMS',
+          // Elongo's own stock at its operator, not this account's credits
+          : type === 'provider' ? 'Le fournisseur SMS (Elongo) n’a plus de stock chez son opérateur : contactez Elongo, l’envoi reprendra après'
+            : 'Crédits SMS épuisés sur le compte Elongo : l’envoi reprendra après la recharge',
         res.status === 429 ? SMS_RATE_LIMIT_PAUSE_MS : undefined,
       );
     }
