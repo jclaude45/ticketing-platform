@@ -11,7 +11,15 @@ export const SMS_MAX_LENGTH = 1000;
  */
 export class SmsUnavailableError extends Error {
   readonly quota = true;
+
+  /** Too many requests (not out of credits): sending again after this pause works */
+  constructor(message: string, readonly retryAfterMs?: number) {
+    super(message);
+  }
 }
+
+/** Elongo takes about 60 requests a minute: past that it answers 429 for a while */
+export const SMS_RATE_LIMIT_PAUSE_MS = 60_000;
 
 /**
  * SMS through Twilio when its account is set (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN), from a
@@ -90,6 +98,7 @@ export class SmsService {
       throw new SmsUnavailableError(
         res.status === 429 ? 'Trop d’envois SMS en même temps : réessayez dans quelques minutes'
           : 'Crédits SMS épuisés : l’envoi reprendra après la recharge du compte SMS',
+        res.status === 429 ? SMS_RATE_LIMIT_PAUSE_MS : undefined,
       );
     }
     if (type === 'opt_out') throw new Error('Ce numéro s’est désinscrit des SMS marketing');
@@ -121,9 +130,11 @@ export class SmsService {
     this.logger.error(`SMS refusé par Twilio (${res.status}${code ? ` ${code}` : ''}) : ${err?.message ?? ''}`);
     // Whole account: wrong credentials, suspended, no balance, too many requests
     if (res.status === 401 || res.status === 403 || res.status === 429 || [20003, 20005, 20429, 30002].includes(code)) {
-      throw new SmsUnavailableError(res.status === 429 || code === 20429
+      const tooMany = res.status === 429 || code === 20429;
+      throw new SmsUnavailableError(tooMany
         ? 'Trop d’envois SMS en même temps : réessayez dans quelques minutes'
-        : 'Envoi de SMS impossible pour le moment (compte Twilio à vérifier) : l’envoi reprendra plus tard');
+        : 'Envoi de SMS impossible pour le moment (compte Twilio à vérifier) : l’envoi reprendra plus tard',
+        tooMany ? SMS_RATE_LIMIT_PAUSE_MS : undefined);
     }
     if (code === 21610) throw new Error('Ce numéro a refusé les SMS (STOP)');
     if (code === 21408) throw new Error('SMS vers ce pays non autorisés sur le compte Twilio (autorisations géographiques)');
