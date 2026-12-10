@@ -134,6 +134,24 @@ const VARIABLES_HINT = [
   { key: '{{unsubscribeUrl}}', desc: 'Lien de désinscription (ajouté en bas sinon)' },
 ];
 
+/** A race's messages: each runner gets their own race, bib and pickup */
+const RACE_VARIABLES_HINT = [
+  { key: '{{raceName}}', desc: 'Épreuve du coureur' },
+  { key: '{{bibNumber}}', desc: 'Numéro de dossard' },
+  { key: '{{raceStart}}', desc: 'Jour et heure du départ' },
+  { key: '{{included}}', desc: 'Ce que comprend l’inscription' },
+  { key: '{{pickup}}', desc: 'Retrait du dossard : lieu et horaires (« sur place » sinon)' },
+  { key: '{{runnerUrl}}', desc: 'Lien « Mes inscriptions »' },
+];
+
+/**
+ * Ready-made SMS to the runners. Only GSM characters (no ç, ê, ô, °, ’): each SMS part then
+ * holds 160 characters instead of 70
+ */
+const RUNNER_SMS =
+  'Bonjour {{firstName}}, votre inscription à {{eventName}} est confirmée : {{raceName}}, dossard {{bibNumber}}, départ {{raceStart}}. ' +
+  "L'inscription comprend : {{included}}. Retrait du dossard : {{pickup}}. Infos : {{runnerUrl}}";
+
 /** Characters of the GSM alphabet: a text made only of them fits 160 per SMS, otherwise 70 */
 const GSM_CHARS = /^[A-Za-z0-9 \n\r@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
 
@@ -571,7 +589,7 @@ export default function CommunicationPage() {
                 Variables disponibles dans les modèles
               </h3>
               <div className="grid grid-cols-2 gap-2">
-                {VARIABLES_HINT.map(v => (
+                {[...VARIABLES_HINT, ...(race ? RACE_VARIABLES_HINT : [])].map(v => (
                   <div key={v.key} className="flex items-center gap-2">
                     <code className="text-xs bg-white dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-300 px-2 py-0.5 rounded font-mono">
                       {v.key}
@@ -1233,6 +1251,21 @@ function NewCampaignModal({
               )}
             </div>
 
+            {race && !isEmail && (
+              <div className="mb-2 rounded-lg bg-indigo-50 p-3 text-xs text-indigo-700 dark:bg-indigo-900/20 dark:text-indigo-300">
+                <p>
+                  Chaque coureur reçoit son épreuve et son dossard : {RACE_VARIABLES_HINT.map(v => v.key).join(' ')}.
+                  Ce que comprend l’inscription et le lieu de retrait viennent des réglages de la course (Course › Réglages).
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setForm(f => ({ ...f, body: RUNNER_SMS }))}
+                  className="mt-2 rounded-full border border-indigo-300 bg-white px-3 py-1 font-semibold text-indigo-700 hover:border-indigo-500 dark:bg-gray-800 dark:text-indigo-300"
+                >
+                  Utiliser le message type coureurs
+                </button>
+              </div>
+            )}
             {showPreview && isEmail ? (
               <EmailPreview html={form.body} className="w-full h-[480px] block border-b border-gray-200 dark:border-gray-700 bg-white" />
             ) : (
