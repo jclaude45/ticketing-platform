@@ -129,7 +129,7 @@ describe('RegistrationsService.registerWithoutAccount', () => {
 describe('RegistrationsService.sendConfirmations', () => {
   it('e-mails each runner their bib, with the number to sign in with to find it', async () => {
     const prisma: any = {
-      participant: { findMany: jest.fn().mockResolvedValue([{
+      participant: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([{
         id: 'p1', eventId: 'ev', email: 'grace@example.com', phone: '243891234567', firstName: 'Grâce', bibNumber: 8004, tshirtSize: null,
         race: { name: '5 km', distanceKm: 5, startAt: new Date('2027-06-13T07:30:00Z') },
       }]) },
@@ -143,7 +143,9 @@ describe('RegistrationsService.sendConfirmations', () => {
     expect(mail.to).toBe('grace@example.com');
     expect(mail.subject).toBe('Dossard n° 8004 — Marathon de Kinshasa');
     expect(mail.html).toContain('+243 89 123 4567');
-    expect(mail.text).toContain('connectez-vous avec le numéro +243 89 123 4567');
+    expect(mail.text).toContain('avec le numéro +243 89 123 4567');
+    expect(mail.text).toContain('/r/');
+    expect(prisma.participant.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { confirmEmailAt: expect.any(Date) } });
   });
 
   it('texts each confirmed runner their bib, what is included, the pickup and their own link, within 2 SMS', async () => {
@@ -151,7 +153,7 @@ describe('RegistrationsService.sendConfirmations', () => {
     const { smsSegments, toGsm } = jest.requireActual('../common/sms/gsm');
     const { runnerLinkToken } = jest.requireActual('./runner-link');
     const prisma: any = {
-      participant: { findMany: jest.fn().mockResolvedValue([
+      participant: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([
         { id: '3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f', eventId: 'ev', email: 'g@example.com', phone: '243891234567', firstName: 'Grâce', bibNumber: 2045, race: { name: 'Semi-marathon', startAt: new Date('2027-06-13T04:30:00Z') } },
         { id: 'p2', eventId: 'ev', email: 'x@example.com', phone: '243891234568', firstName: 'Paul', bibNumber: null, race: { name: '10 km', startAt: new Date() } },
       ]) },
@@ -163,7 +165,10 @@ describe('RegistrationsService.sendConfirmations', () => {
     const sms: any = { enabled: true, send: jest.fn().mockResolvedValue(undefined) };
     const config: any = { get: (k: string) => (k === 'frontend.publicUrl' ? 'https://zaya.live' : undefined) };
     const service = new RegistrationsService(prisma, {} as any, {} as any, config, undefined, undefined, sms);
-    await service.sendConfirmations(['3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f', 'p2']);
+    jest.spyOn(service, 'pause').mockResolvedValue();
+    const outcome = await service.sendConfirmations(['3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f', 'p2'], ['sms']);
+    expect(outcome.sms).toEqual({ sent: 1, failed: 0 });
+    expect(prisma.participant.update).toHaveBeenCalledWith({ where: { id: '3f2b9c1e-0d4a-4b6c-8e7f-1a2b3c4d5e6f' }, data: { confirmSmsAt: expect.any(Date) } });
 
     expect(sms.send).toHaveBeenCalledTimes(1); // no bib yet: nothing to say
     const [to, text] = sms.send.mock.calls[0];
@@ -186,6 +191,29 @@ describe('RegistrationsService.sendConfirmations', () => {
     (service as any).mailer = { sendMail };
     await service.sendConfirmations(['p1']);
     expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits when the SMS gateway is saturated, stops when the credits are out, and tells which', async () => {
+    const { SmsUnavailableError } = jest.requireActual('../common/sms/sms.service');
+    const runner = (i: number) => ({ id: `p${i}`, eventId: 'ev', email: '', phone: `24389123456${i}`, firstName: 'G', bibNumber: i, race: { name: '5 km', startAt: new Date() } });
+    const prisma: any = {
+      participant: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([runner(1), runner(2), runner(3), runner(4)]) },
+      event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'M', venue: 'B', city: 'K', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+    };
+    const send = jest.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new SmsUnavailableError('Trop d’envois SMS en même temps', 60_000))
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new SmsUnavailableError('Crédits SMS épuisés : l’envoi reprendra après la recharge du compte SMS'));
+    const service = new RegistrationsService(prisma, {} as any, {} as any, { get: () => undefined } as any, undefined, undefined, { enabled: true, send } as any);
+    const pauses: number[] = [];
+    jest.spyOn(service, 'pause').mockImplementation(async (ms) => { pauses.push(ms); });
+    const outcome = await service.sendConfirmations(['p1', 'p2', 'p3', 'p4'], ['sms']);
+    expect(outcome.sms.sent).toBe(2);
+    expect(outcome.sms.failed).toBe(1);
+    expect(outcome.sms.error).toContain('Crédits');
+    expect(send).toHaveBeenCalledTimes(4); // runner 4 not tried: credits out
+    expect(pauses).toContain(60_000);
   });
 });
 

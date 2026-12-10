@@ -79,8 +79,9 @@ export class WhatsappService {
       : this.send(phone, 'ticket', params, v.linkToken);
   }
 
-  sendBib(phone: string | null | undefined, v: { name: string; event: string; race: string; bib: number | string; start: string }) {
-    return this.send(phone, 'bib', [v.name, v.event, v.race, String(v.bib), v.start]);
+  /** A bib; `participantId` dates its reception on the runner (now, or once Meta approves) */
+  sendBib(phone: string | null | undefined, v: { name: string; event: string; race: string; bib: number | string; start: string }, participantId?: string) {
+    return this.send(phone, 'bib', [v.name, v.event, v.race, String(v.bib), v.start], undefined, participantId);
   }
 
   /**
@@ -110,7 +111,7 @@ export class WhatsappService {
   }
 
   /** Sends a template; true once Kapso took it. Never throws. */
-  private async send(rawPhone: string | null | undefined, key: WhatsappTemplateKey, params: string[], buttonParam?: string): Promise<boolean> {
+  private async send(rawPhone: string | null | undefined, key: WhatsappTemplateKey, params: string[], buttonParam?: string, participantId?: string): Promise<boolean> {
     if (!this.enabled) return false;
     const phone = WhatsappService.phoneKey(rawPhone);
     if (!phone || !(await this.optedIn(phone).catch(() => false))) return false;
@@ -118,20 +119,26 @@ export class WhatsappService {
     // Not approved by Meta yet: kept, and sent by the 10-minute job once it is
     const status = (await this.templateStatuses())?.get(name);
     if (status && status !== 'APPROVED') {
-      await this.hold(phone, name, params, buttonParam);
+      await this.hold(phone, name, params, buttonParam, participantId);
       return false;
     }
     const sent = await this.post(phone, name, params, buttonParam);
     if (sent === TEMPLATE_NOT_READY) {
       this.statuses = null;
-      await this.hold(phone, name, params, buttonParam);
+      await this.hold(phone, name, params, buttonParam, participantId);
       return false;
     }
+    if (sent === true) await this.received(participantId);
     return sent === true;
   }
 
-  private async hold(phone: string, template: string, params: string[], button?: string) {
-    await this.prisma.whatsappPending.create({ data: { phone, template, params, button: button ?? null } })
+  /** The runner got their bib on WhatsApp: dated for the runners list */
+  private async received(participantId?: string | null) {
+    if (participantId) await this.prisma.participant.update({ where: { id: participantId }, data: { confirmWhatsappAt: new Date() } }).catch(() => undefined);
+  }
+
+  private async hold(phone: string, template: string, params: string[], button?: string, participantId?: string) {
+    await this.prisma.whatsappPending.create({ data: { phone, template, params, button: button ?? null, participantId: participantId ?? null } })
       .then(() => this.logger.log(`WhatsApp ${template} held until Meta approves it`))
       .catch((err) => this.logger.warn(`WhatsApp ${template} not held: ${err.message}`));
   }
@@ -150,6 +157,7 @@ export class WhatsappService {
       // Gone since (opted out): dropped
       const result = (await this.optedIn(m.phone)) ? await this.post(m.phone, m.template, m.params as string[], m.button ?? undefined) : false;
       if (result === TEMPLATE_NOT_READY) continue;
+      if (result === true) await this.received(m.participantId);
       await this.prisma.whatsappPending.delete({ where: { id: m.id } }).catch(() => undefined);
     }
   }

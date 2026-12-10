@@ -23,7 +23,7 @@ const files: any = { save: jest.fn(async (_b, e, p, purpose) => `race-files/${e}
 const pdf = { buffer: Buffer.from('%PDF-1.4 test') } as Express.Multer.File;
 
 const requests = new RunnerRequestsService(prisma as any, {} as any, files, notify);
-const organizer = new OrganizerRunnersService(prisma as any, files, notify);
+const organizer = new OrganizerRunnersService(prisma as any, files, notify, {} as any, { enabled: false } as any, {} as any);
 
 async function customer(phone: string) {
   const c = await prisma.customer.create({ data: { phone, firstName: 'Client', lastName: phone.slice(-3) } });
