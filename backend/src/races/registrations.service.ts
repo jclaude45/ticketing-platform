@@ -20,7 +20,9 @@ import { confirmRunners, takeRacePlaces } from './race-orders';
 import { hashToken, takeWaitlistPlace } from './race-waitlist';
 import { formatTime } from './race-results';
 import { bibQrContent } from './race-qr';
-import { participantIdFromRunnerLink } from './runner-link';
+import { participantIdFromRunnerLink, runnerLinkToken } from './runner-link';
+import { fillRunnerSms, runnerExtras } from './runner-sms';
+import { SmsService } from '../common/sms/sms.service';
 import { ConfirmationJob, HOLD_MINUTES, RACE_QUEUE_TOKEN, RaceJob } from './race-queue';
 import { cleanRunner, CleanRunner, runnerKey } from './runner-form';
 import { RaceRegisterDto } from './dto/race.dto';
@@ -46,6 +48,7 @@ export class RegistrationsService {
     private readonly config: ConfigService,
     @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly queue?: Queue,
     @Optional() private readonly whatsapp?: WhatsappService,
+    @Optional() private readonly sms?: SmsService,
   ) {
     const host = this.config.get<string>('email.host');
     const user = this.config.get<string>('email.user');
@@ -353,8 +356,26 @@ export class RegistrationsService {
     if (!runners.length) return;
     const event = await this.prisma.event.findUniqueOrThrow({
       where: { id: runners[0].eventId },
-      select: { name: true, venue: true, city: true, timeZone: true, raceSettings: { select: { certificateRequired: true, certificateDeadline: true } } },
+      select: {
+        name: true, venue: true, city: true, timeZone: true,
+        raceSettings: { select: { certificateRequired: true, certificateDeadline: true, included: true, pickupPlace: true, pickupHours: true } },
+      },
     });
+    // By SMS: bib, what is included, the pickup and their personal link (no SMS code to open it)
+    if (this.sms?.enabled) {
+      const site = (this.config.get<string>('frontend.publicUrl') || 'https://zaya.live').replace(/\/$/, '');
+      const extras = runnerExtras(event.raceSettings);
+      for (const r of runners) {
+        if (r.bibNumber == null || !r.phone) continue;
+        const text = fillRunnerSms({
+          firstName: r.firstName, bibNumber: String(r.bibNumber), raceName: r.race.name, eventName: event.name,
+          ...extras, runnerUrl: `${site}/r/${runnerLinkToken(r.id)}`,
+        });
+        await this.sms.send(`+${r.phone.replace(/^\+/, '')}`, text)
+          .then(() => this.logger.log(`Race SMS sent to runner ${r.id} (bib ${r.bibNumber})`))
+          .catch((err) => this.logger.warn(`Race SMS to runner ${r.id} not sent: ${(err as Error).message}`));
+      }
+    }
     // On WhatsApp too, to the runners whose number opted in
     if (this.whatsapp?.enabled) {
       for (const r of runners) {
