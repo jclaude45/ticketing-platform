@@ -1,6 +1,7 @@
 import { Injectable, ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ScanResult, TicketStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { eventRotationKey, rotationRequired, ROTATION_STEP_SECONDS } from '../qrcode/ticket-rotation';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { STATUS_LABELS } from '../shop/shop.service';
 import { MerchLookupDto } from './dto/merch-lookup.dto';
@@ -91,11 +92,12 @@ export class ControllerSpaceService {
     if (since && isNaN(sinceDate.getTime())) throw new BadRequestException('Paramètre "since" invalide');
 
     const generatedAt = new Date();
+    const { appOnlyTickets } = await this.prisma.event.findUniqueOrThrow({ where: { id: eventId }, select: { appOnlyTickets: true } });
     const tickets = await this.prisma.ticket.findMany({
       // An invitation waiting for its guest's answer cannot enter: the phone never gets it
       where: { eventId, status: { not: TicketStatus.INVITED }, ...(sinceDate && { updatedAt: { gt: sinceDate } }) },
       select: {
-        id: true, serialNumber: true, holderName: true, status: true, checkedInAt: true,
+        id: true, serialNumber: true, holderName: true, status: true, checkedInAt: true, source: true,
         template: { select: { name: true, validDays: true } },
         metadata: true,
       },
@@ -104,6 +106,8 @@ export class ControllerSpaceService {
     return {
       generatedAt,
       full: !sinceDate,
+      // « App only » event: the phone checks the rotating codes of bought tickets with this key
+      ...(appOnlyTickets && { rotation: { key: eventRotationKey(eventId).toString('base64'), step: ROTATION_STEP_SECONDS } }),
       tickets: tickets.map((t) => {
         const guest = (t.metadata as { source?: string } | null)?.source === INVITATION_SOURCE;
         return {
@@ -117,6 +121,8 @@ export class ControllerSpaceService {
         checkedInAt: t.checkedInAt,
         // Invitation tickets make the app's guest list (the metadata itself stays here)
         guest,
+        // Enters only with the code of the moment shown by the ZAYA app
+        rotating: rotationRequired({ appOnlyTickets }, t),
         // A guest checked in by name has no QR to read: the app rebuilds it with this tag
         ...(guest && { qrTag: QrcodeService.ticketQrTag(t.id) }),
         };

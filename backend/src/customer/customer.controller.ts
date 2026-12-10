@@ -6,7 +6,7 @@ import { clientIp } from '../common/client-ip';
 import { CustomerAuthService } from './customer-auth.service';
 import { CustomerGuard } from './customer.guard';
 import { CustomerService } from './customer.service';
-import { CheckoutDto, RefreshDto, RequestCodeDto, UpdateProfileDto, VerifyCodeDto } from './customer.dto';
+import { CheckoutDto, RefreshDto, RequestCodeDto, TransferTicketDto, UpdateProfileDto, VerifyCodeDto } from './customer.dto';
 
 /** The ZAYA app for buyers: sign-in by SMS code, profile, wallet */
 @ApiTags('ZAYA app')
@@ -75,6 +75,24 @@ export class CustomerController {
     return this.customers.wallet(req.customer);
   }
 
+  /** Gives a ticket to another number: a new serial, so the QR shown until now stops working */
+  @Post('tickets/:id/transfer')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @UseGuards(CustomerGuard)
+  transfer(@Req() req: any, @Param('id') id: string, @Body() dto: TransferTicketDto) {
+    return this.customers.transferTicket(req.customer, id, dto);
+  }
+
+  /** The ticket's personal link by SMS, to the account's number (phone lost or flat) */
+  @Post('tickets/:id/sms')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @UseGuards(CustomerGuard)
+  sendBySms(@Req() req: any, @Param('id') id: string) {
+    return this.customers.sendTicketBySms(req.customer, id);
+  }
+
   /** Signed in by SMS code: no captcha (the number is verified, the route is rate-limited) */
   @Post('events/:eventId/checkout')
   @HttpCode(HttpStatus.OK)
@@ -82,5 +100,18 @@ export class CustomerController {
   @UseGuards(CustomerGuard)
   checkout(@Req() req: any, @Param('eventId') eventId: string, @Body() dto: CheckoutDto) {
     return this.customers.checkout(req.customer, eventId, dto, clientIp(req));
+  }
+}
+
+/** A ticket opened from the link of its SMS (zaya.live/b/…) */
+@ApiTags('ZAYA app')
+@Controller('public/tickets')
+export class PublicTicketController {
+  constructor(private readonly customers: CustomerService) {}
+
+  @Get(':token')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  byLink(@Param('token') token: string) {
+    return this.customers.ticketByLink(token);
   }
 }

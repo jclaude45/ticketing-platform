@@ -53,6 +53,8 @@ void main() {
     await shot(t, '05_recherche');
     await tapText(t, 'Accueil');
 
+    // The example event is months ahead: listed under « À venir »
+    await tapText(t, 'À venir', 2500);
     await tapText(t, 'Kinshasa Live Festival', 2500);
     await shot(t, '06_evenement');
     await t.drag(find.byType(ListView).first, const Offset(0, -600));

@@ -283,6 +283,9 @@ model Event {
   feePayer           String                 @default("ORGANIZER")
   /// Once over, the event stays on the public site (marked as ended) unless the organizer turns this off
   showAfterEnd       Boolean                @default(true)
+  /// « Billets uniquement dans l'app »: bought tickets show a QR that changes every 30 seconds
+  /// in the ZAYA app (screenshots are refused) and the order e-mail carries no QR
+  appOnlyTickets     Boolean                @default(false)
   payouts            Payout[]
   guestForm          GuestForm?
   guestResponses     GuestResponse[]
@@ -1416,3 +1419,17 @@ model RaceReview {
 
   @@index([eventId, status])
 }
+
+/// Who agreed to get their tickets and bibs on WhatsApp (Meta asks for an opt-in), by number.
+/// A number that wrote « STOP » keeps its opt-out until it opts in again.
+model WhatsappContact {
+  /// International digits without "+", as Ticket.holderPhone (243 + 9 digits for the DRC)
+  phone      String    @id
+  optedInAt  DateTime?
+  optedOutAt DateTime?
+  /// Where the last opt-in came from: site, app, race
+  source     String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+

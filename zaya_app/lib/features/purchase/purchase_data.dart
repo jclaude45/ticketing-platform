@@ -33,6 +33,7 @@ class Purchase {
     Order order, {
     required String method,
     String? payerPhone,
+    bool whatsapp = false,
   }) async {
     try {
       final r = await ApiClient.instance.post(
@@ -42,6 +43,7 @@ class Purchase {
             {'templateId': order.category.id, 'quantity': order.quantity},
           ],
           'paymentMethod': method,
+          'whatsapp': whatsapp,
           if (payerPhone != null && payerPhone.trim().isNotEmpty) 'payerPhone': payerPhone.trim(),
         },
       ) as Map<String, dynamic>;

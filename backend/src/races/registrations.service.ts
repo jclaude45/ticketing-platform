@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PaymentService } from '../payment/payment.service';
 import { QrcodeService } from '../qrcode/qrcode.service';
 import { ticketFeeSplit, roundMoney } from '../billing/pricing';
+import { WhatsappService } from '../common/whatsapp/whatsapp.service';
 import { formatDrcPhone, normalizeDrcPhone } from '../common/phone';
 import { CustomerAuthService } from '../customer/customer-auth.service';
 import { flexPayReference } from '../common/flexpay-reference';
@@ -43,6 +44,7 @@ export class RegistrationsService {
     private readonly qrcode: QrcodeService,
     private readonly config: ConfigService,
     @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly queue?: Queue,
+    @Optional() private readonly whatsapp?: WhatsappService,
   ) {
     const host = this.config.get<string>('email.host');
     const user = this.config.get<string>('email.user');
@@ -76,6 +78,7 @@ export class RegistrationsService {
   }
 
   async register(customer: Customer, eventId: string, dto: RaceRegisterDto) {
+    if (dto.whatsapp) await this.whatsapp?.optIn(customer.phone, 'race');
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
       select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true },
@@ -304,14 +307,24 @@ export class RegistrationsService {
       include: { race: { select: { name: true, distanceKm: true, startAt: true } } },
     });
     if (!runners.length) return;
-    if (!this.mailer) {
-      this.logger.warn(`Race confirmations not sent (no e-mail server set) for ${runners.length} runner(s)`);
-      return;
-    }
     const event = await this.prisma.event.findUniqueOrThrow({
       where: { id: runners[0].eventId },
       select: { name: true, venue: true, city: true, timeZone: true, raceSettings: { select: { certificateRequired: true, certificateDeadline: true } } },
     });
+    // On WhatsApp too, to the runners whose number opted in
+    if (this.whatsapp?.enabled) {
+      for (const r of runners) {
+        if (r.bibNumber == null) continue;
+        await this.whatsapp.sendBib(r.phone, {
+          name: r.firstName, event: event.name, race: r.race.name, bib: r.bibNumber,
+          start: r.race.startAt.toLocaleString('fr-FR', { timeZone: event.timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }),
+        });
+      }
+    }
+    if (!this.mailer) {
+      this.logger.warn(`Race confirmations not sent (no e-mail server set) for ${runners.length} runner(s)`);
+      return;
+    }
     const site = this.config.get<string>('frontend.publicUrl') || 'https://zaya.live';
     const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('fr-FR', { timeZone: event.timeZone, ...o });
 

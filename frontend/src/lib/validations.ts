@@ -89,6 +89,8 @@ export const createEventSchema = z.object({
   feePayer: z.enum(['ORGANIZER', 'BUYER']).default('ORGANIZER'),
   /** Once over, the event stays on the public site, marked as ended */
   showAfterEnd: z.boolean().default(true),
+  /** « Billets uniquement dans l'app »: rotating QR in the ZAYA app, no PDF */
+  appOnlyTickets: z.boolean().default(false),
   venue: z.string().min(2, 'Le lieu est requis').max(200),
   address: z.string().max(300).optional(),
   city: z.string().min(1, 'La ville est requise').max(100),

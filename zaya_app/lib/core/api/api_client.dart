@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io' show HttpDate;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config.dart';
+import '../rotating_qr.dart';
 import '../storage.dart';
 
 /// HTTP client of the app. Adds the customer's token, renews the session once on a 401 —
@@ -12,7 +14,7 @@ import '../storage.dart';
 class ApiClient {
   ApiClient._() {
     _dio.interceptors.add(
-      InterceptorsWrapper(onRequest: _onRequest, onError: _onError),
+      InterceptorsWrapper(onRequest: _onRequest, onResponse: _onResponse, onError: _onError),
     );
   }
   static final instance = ApiClient._();
@@ -51,6 +53,20 @@ class ApiClient {
       if (token != null) o.headers['Authorization'] = 'Bearer $token';
     }
     h.next(o);
+  }
+
+  /// The server's clock (Date header) sets the rotating QR's: a phone a few minutes off still
+  /// shows a code the door accepts
+  void _onResponse(Response<dynamic> r, ResponseInterceptorHandler h) {
+    final date = r.headers.value('date');
+    if (date != null) {
+      try {
+        RotatingQr.clockOffset = HttpDate.parse(date).difference(DateTime.now());
+      } catch (_) {
+        // An unreadable date leaves the last offset
+      }
+    }
+    h.next(r);
   }
 
   Future<void> _onError(DioException e, ErrorInterceptorHandler h) async {

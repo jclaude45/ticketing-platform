@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Kept on the phone in the encrypted store (Android Keystore, iOS Keychain): the session, the
-/// customer, the language, and the wallet's last copy (tickets and their QR, shown offline).
+/// customer, the language, and the wallet's last copy (tickets, race bibs and their QR, shown offline).
 class SecureStore {
   SecureStore._();
   static final instance = SecureStore._();
@@ -32,14 +32,15 @@ class SecureStore {
   Future<void> saveCustomer(Map<String, dynamic> c) =>
       _s.write(key: _customer, value: jsonEncode(c));
 
-  /// { savedAt, tickets: [...] } as last received
+  /// { savedAt, tickets: [...], registrations: [...] } as last received
   Future<Map<String, dynamic>?> get wallet => _json(_wallet);
 
-  Future<void> saveWallet(List<dynamic> tickets) => _s.write(
+  Future<void> saveWallet(List<dynamic> tickets, List<dynamic> registrations) => _s.write(
     key: _wallet,
     value: jsonEncode({
       'savedAt': DateTime.now().toIso8601String(),
       'tickets': tickets,
+      'registrations': registrations,
     }),
   );
 

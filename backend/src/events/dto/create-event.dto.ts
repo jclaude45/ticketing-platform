@@ -108,6 +108,11 @@ export class CreateEventDto {
   @IsBoolean()
   showAfterEnd?: boolean;
 
+  @ApiPropertyOptional({ default: false, description: 'Bought tickets are shown in the ZAYA app only, with a QR that changes every 30 seconds' })
+  @IsOptional()
+  @IsBoolean()
+  appOnlyTickets?: boolean;
+
   @ApiPropertyOptional({ example: 'https://example.com/banner.jpg' })
   @IsOptional()
   @IsString()

@@ -7,7 +7,11 @@ import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../core/session.dart';
+import '../auth/sign_in_screens.dart';
 import '../purchase/choose_screen.dart';
+import '../races/race_register_screen.dart';
+import '../races/races_data.dart';
 import 'events_data.dart';
 
 /// Event page: poster, when and where, invitation to friends, then the purchase
@@ -25,14 +29,40 @@ class EventScreen extends ConsumerWidget {
     final async = ref.watch(eventProvider(eventId));
     final event = async.valueOrNull ?? preview;
     final full = async.valueOrNull;
+    final isRace = event?.type == 'RACE';
+    // A « Course » sells registrations to its races, not tickets
+    final races = isRace ? ref.watch(raceInfoProvider(eventId)).valueOrNull : null;
     return Scaffold(
       appBar: zAppBar(s.eventTitle),
       body: event == null
           ? async.hasError
                 ? ZMessage.error(async.error!, () => ref.invalidate(eventProvider(eventId)))
                 : const Center(child: CircularProgressIndicator())
-          : _Body(event: event, full: full != null),
-      bottomNavigationBar: full == null || full.ended || full.categories.isEmpty
+          : _Body(event: event, full: full != null, races: races),
+      bottomNavigationBar: isRace
+          ? (full == null || full.ended || races == null || races.races.isEmpty
+                ? null
+                : ZActionBar(
+                    caption: s.startingAt,
+                    amount: races.minPrice == null
+                        ? '—'
+                        : races.minPrice == 0
+                        ? s.free
+                        : Fmt.money(races.minPrice!, races.currency),
+                    label: races.openRaces.isEmpty ? s.raceClosed : s.registerAction,
+                    onPressed: races.openRaces.isEmpty
+                        ? null
+                        : () async {
+                            final nav = Navigator.of(context);
+                            if (ref.read(sessionProvider) is! SignedIn && !await signIn(context)) return;
+                            nav.push(
+                              MaterialPageRoute(
+                                builder: (_) => RaceRegisterScreen(event: full, info: races),
+                              ),
+                            );
+                          },
+                  ))
+          : full == null || full.ended || full.categories.isEmpty
           ? null
           : ZActionBar(
               caption: s.startingAt,
@@ -56,7 +86,10 @@ class _Body extends StatelessWidget {
   /// The description and the organizer come with the full page only
   final bool full;
 
-  const _Body({required this.event, required this.full});
+  /// The races of a « Course », once loaded
+  final RaceInfo? races;
+
+  const _Body({required this.event, required this.full, this.races});
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +152,24 @@ class _Body extends StatelessWidget {
             ],
           ),
         ),
+        if (races != null && races!.races.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          Text(s.racesTitle, style: zText(ZSize.h2, weight: ZWeight.bold)),
+          const SizedBox(height: 10),
+          for (final r in races!.races) ...[
+            RaceTile(race: r, currency: races!.currency),
+            const SizedBox(height: 10),
+          ],
+          if (races!.pickupPlace != null || races!.pickupHours != null) ...[
+            const SizedBox(height: 16),
+            Text(s.pickupTitle, style: zText(ZSize.h3, weight: ZWeight.bold)),
+            const SizedBox(height: 8),
+            Text(
+              [races!.pickupPlace, races!.pickupHours].whereType<String>().where((x) => x.trim().isNotEmpty).join('\n'),
+              style: zText(ZSize.body, color: ZColors.muted, height: 1.5),
+            ),
+          ],
+        ],
         if (full && (e.description ?? '').trim().isNotEmpty) ...[
           const SizedBox(height: 26),
           Text(s.about, style: zText(ZSize.h2, weight: ZWeight.bold)),

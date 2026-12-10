@@ -16,7 +16,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/dashboard/', '/api/', '/auth/', '/join/', '/invite/', '/invitation/', '/desinscription/', '/controle/', '/billetterie/payment/'],
+        disallow: ['/dashboard/', '/api/', '/auth/', '/join/', '/invite/', '/invitation/', '/desinscription/', '/controle/', '/billetterie/payment/', '/b/'],
       },
     ],
     sitemap: siteUrl('/sitemap.xml'),

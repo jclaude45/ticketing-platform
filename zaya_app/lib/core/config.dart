@@ -18,5 +18,8 @@ class AppConfig {
 
   static String eventUrl(String id) => '$siteUrl/billetterie/$id';
 
+  /// The runner's space on the site: certificate, files, transfer and deferral of a bib
+  static const String myRegistrationsUrl = '$siteUrl/courses/mes-inscriptions';
+
   static const String appVersion = '1.0.0';
 }

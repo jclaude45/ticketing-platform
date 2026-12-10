@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ticketing_scanner/core/error/exceptions.dart';
@@ -377,4 +378,47 @@ void main() {
       expect(await db.getPendingScanCountForEvent(eventId), 1);
     });
   });
+
+  // « App only » event: bought tickets enter with the ZAYA app's code of the moment
+  group('rotating QR', () {
+    // Reference values made by the backend (secret "test-secret", event "e1")
+    const serverEventKey = 'Lw4iOJ1LQp58yABUr4GFzwglSdBDUbt+JO/p/iRuO10='; // gitleaks:allow (made from the test secret "test-secret")
+
+    test('same codes as the server', () {
+      final at = DateTime.fromMillisecondsSinceEpoch(59000000 * 30 * 1000 + 5000);
+      bool valid(String code, DateTime when) => rotationCodeValid(
+          eventKey: base64Decode(serverEventKey), stepSeconds: 30, ticketId: 't1', serial: 'SN-1', code: code, at: when);
+      expect(valid('MVVMUNWH', at), isTrue);
+      expect(valid('MVVMUNWH', at.add(const Duration(seconds: 60))), isTrue, reason: 'a minute behind still passes');
+      expect(valid('MVVMUNWH', at.add(const Duration(seconds: 95))), isFalse);
+      expect(valid('MVVMUNWH', at.subtract(const Duration(seconds: 60))), isFalse);
+      expect(rotationCodeValid(eventKey: base64Decode(serverEventKey), stepSeconds: 30, ticketId: 't1', serial: 'SN-2', code: 'MVVMUNWH', at: at), isFalse);
+      expect(ticketQrRotation(jsonEncode({'id': 't1', 'sn': 'SN-1', 'v': '2', 'r': 'MVVMUNWH'})), 'MVVMUNWH');
+      expect(ticketQrRotation(qr('t1', 'SN-1')), isNull);
+    });
+
+    test('offline, only the code of the moment lets a bought ticket in', () async {
+      final eventKey = base64Decode(serverEventKey);
+      await db.saveOfflinePack(eventId, [
+        {...serverTicket('t5', 'SN-5'), 'rotating': true},
+      ], full: false, generatedAt: '2026-10-01T18:40:00Z', rotation: (key: serverEventKey, step: 30));
+      String live(DateTime at) {
+        final ticketKey = Hmac(sha256, eventKey).convert(utf8.encode('tkt:t5:SN-5')).bytes;
+        final code = rotationCode(ticketKey, at.millisecondsSinceEpoch ~/ 1000 ~/ 30);
+        return jsonEncode({'id': 't5', 'sn': 'SN-5', 'v': '2', 'r': code});
+      }
+
+      final fixed = await repo.validateTicket(eventId: eventId, qrCode: qr('t5', 'SN-5'));
+      expect(fixed.status, ValidationStatus.error);
+      expect(fixed.errorMessage, contains('app ZAYA'));
+      final screenshot = await repo.validateTicket(eventId: eventId, qrCode: live(DateTime.now().subtract(const Duration(minutes: 5))));
+      expect(screenshot.errorMessage, startsWith('QR expiré'));
+      expect(await repo.getPendingScanCount(), 0, reason: 'refused scans are not queued, the ticket stays valid');
+
+      expect((await repo.validateTicket(eventId: eventId, qrCode: live(DateTime.now()))).status, ValidationStatus.valid);
+      // The other tickets of the list keep their fixed QR
+      expect((await repo.validateTicket(eventId: eventId, qrCode: qr('t2', 'SN-2'))).status, ValidationStatus.valid);
+    });
+  });
 }
+

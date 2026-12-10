@@ -4,8 +4,11 @@ import { ticketCalendar } from '../common/email/ics';
 import { assertMailDomain } from '../common/email/mail-domain';
 import { buyerUnitPrice } from '../billing/pricing';
 import { formatDrcPhone, normalizeDrcPhone } from '../common/phone';
+import { WhatsappService } from '../common/whatsapp/whatsapp.service';
+import { ticketLinkToken } from '../customer/ticket-link';
 import {
   Injectable, NotFoundException, BadRequestException, Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -66,6 +69,7 @@ export class PublicService {
     private readonly ticketGeneration: TicketGenerationService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    @Optional() private readonly whatsapp?: WhatsappService,
   ) {
     const host = this.config.get<string>('email.host');
     const user = this.config.get<string>('email.user');
@@ -187,7 +191,7 @@ export class PublicService {
         id: true, name: true, description: true, performers: true,
         venue: true, address: true, city: true, country: true, type: true,
         startDate: true, endDate: true, timeZone: true,
-        bannerUrl: true, totalCapacity: true, status: true, feePayer: true, showAfterEnd: true,
+        bannerUrl: true, totalCapacity: true, status: true, feePayer: true, showAfterEnd: true, appOnlyTickets: true,
         organizer: { select: { firstName: true, lastName: true, avatar: true } },
         ticketTemplates: {
           where: { capacityPool: false },
@@ -258,7 +262,7 @@ export class PublicService {
       select: {
         id: true, name: true, organizerId: true, status: true,
         startDate: true, endDate: true, timeZone: true, city: true, venue: true,
-        address: true, description: true, bannerUrl: true,
+        address: true, description: true, bannerUrl: true, appOnlyTickets: true,
         organizer: { select: { firstName: true, lastName: true, email: true } },
       },
     });
@@ -268,6 +272,7 @@ export class PublicService {
     const holderPhone = normalizeDrcPhone(dto.holderPhone);
     if (!holderPhone) throw new BadRequestException('Numéro de téléphone invalide : utilisez 089…, +24389… ou 89…');
     if (dto.holderEmail) await assertMailDomain(dto.holderEmail);
+    if (dto.whatsapp) await this.whatsapp?.optIn(holderPhone, 'site');
 
     // Load and validate all requested templates in one query
     const templateIds = dto.items.map(i => i.templateId);
@@ -340,8 +345,9 @@ export class PublicService {
       templateName: tariffLabel(t.template.name, t.template.validDays),
       price:        Number(t.template.price),
       currency:     t.template.currency,
-      qrCode:       t.qrCode,
-      qrTag:        QrcodeService.ticketQrTag(t.id),
+      qrCode:       event.appOnlyTickets ? null : t.qrCode,
+      // « App only »: no QR outside the ZAYA app, where it changes every 30 seconds
+      ...(event.appOnlyTickets ? { qrTag: null, appOnly: true } : { qrTag: QrcodeService.ticketQrTag(t.id) }),
     }));
 
     this.sendConfirmationEmail(
@@ -486,6 +492,25 @@ export class PublicService {
     };
   }
 
+  /** One WhatsApp message per ticket (10 at most per order), with its personal link */
+  private async sendTicketsOnWhatsapp(
+    holder: { holderName: string; holderPhone?: string | null },
+    event: { name: string; startDate: Date; timeZone?: string; appOnlyTickets?: boolean },
+    tickets: { ticketId: string; serialNumber: string; templateName: string }[],
+  ) {
+    if (!this.whatsapp?.enabled || !holder.holderPhone) return;
+    const when = new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: event.timeZone ?? DEFAULT_TIME_ZONE,
+    }).format(new Date(event.startDate));
+    const firstName = holder.holderName.trim().split(/\s+/)[0] || holder.holderName;
+    for (const t of tickets.slice(0, 10)) {
+      await this.whatsapp.sendTicket(holder.holderPhone, {
+        name: firstName, event: event.name, when, category: t.templateName,
+        appOnly: !!event.appOnlyTickets, linkToken: event.appOnlyTickets ? null : ticketLinkToken(t.ticketId, t.serialNumber),
+      });
+    }
+  }
+
   async sendConfirmationEmail(
     holder: { holderName: string; holderEmail: string; holderPhone?: string | null },
     event: {
@@ -495,6 +520,8 @@ export class PublicService {
       city: string; venue: string;
       address?: string | null;
       description?: string | null;
+      /** « Billets uniquement dans l'app »: bought tickets come without QR nor PDF */
+      appOnlyTickets?: boolean;
     },
     tickets: { ticketId: string; serialNumber: string; templateName: string; price: number; currency: string; qrCode: string | null }[],
     total: number,
@@ -515,9 +542,12 @@ export class PublicService {
       unsubscribe?: { page: string; oneClick: string } | null;
     } | null,
   ): Promise<boolean> {
+    // On WhatsApp too, when the buyer's number opted in (never for invitations)
+    if (!invitation) void this.sendTicketsOnWhatsapp(holder, event, tickets);
     // Buyers of the ZAYA app may have no e-mail: their tickets are in the app
     if (!this.mailer || !holder.holderEmail) return false;
     const awaitingReply = !!invitation?.awaitingReply;
+    const appOnly = !invitation && !!event.appOnlyTickets;
 
     const from        = this.config.get<string>('email.from') || this.config.get<string>('email.user');
     const frontendUrl = this.config.get<string>('frontend.publicUrl') || 'https://zaya.live';
@@ -584,7 +614,7 @@ export class PublicService {
     attachments.push({ filename: 'evenement.ics', content: icsContent, contentType: 'text/calendar; method=PUBLISH; charset=UTF-8' });
     if (bannerAttachment) attachments.push(bannerAttachment);
 
-    for (const t of awaitingReply ? [] : tickets) {
+    for (const t of awaitingReply || appOnly ? [] : tickets) {
       try {
         const pdfBuf = await this.buildTicketPdf({ ...t, isInvitation: !!invitation }, event, holder.holderName, bannerUrl, {
           holderEmail: holder.holderEmail,
@@ -613,6 +643,10 @@ export class PublicService {
       ? p(`Confirmez votre présence${deadlineStr ? ` avant le <strong>${esc(deadlineStr)}</strong>` : ''} : votre billet vous sera envoyé dès votre réponse.`) +
         button('Répondre à l’invitation', invitation!.link!) +
         p(`Ou copiez ce lien : <a href="${esc(invitation!.link!)}" style="${linkStyle}">${esc(invitation!.link!)}</a>`, { small: true })
+      : appOnly
+      ? p(`${tickets.length === 1 ? 'Votre billet est' : 'Vos billets sont'} dans l’application <strong>ZAYA</strong>${holder.holderPhone ? ` : connectez-vous avec le numéro <strong>${esc(formatDrcPhone(holder.holderPhone))}</strong>, un code vous est envoyé par SMS` : ''}.`) +
+        p('Pour cet événement, l’entrée se fait uniquement avec l’application : le QR code change toutes les 30 secondes, une capture d’écran ou une impression est refusée.') +
+        button('Télécharger l’application ZAYA', `${frontendUrl}/app`)
       : (answers.length ? details(answers.map(([k, v]) => [esc(k), esc(v)] as [string, string])) : '') +
         p(`${tickets.length === 1 ? 'Votre billet est joint' : 'Vos billets sont joints'} à cet e-mail en PDF. Présentez le QR code à l’entrée, sur votre téléphone ou imprimé.`) +
         (ticketsUrl ? button(tickets.length > 1 ? 'Voir mes billets' : 'Voir mon billet', ticketsUrl) : '') +

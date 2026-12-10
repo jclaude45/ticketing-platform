@@ -64,6 +64,13 @@ export default () => ({
     key: process.env.ELONGO_SMS_KEY || '',
     sender: process.env.ELONGO_SMS_SENDER || '',
   },
+  /** WhatsApp through Kapso (official WhatsApp Business API): tickets and bibs, once set */
+  kapso: {
+    apiKey: process.env.KAPSO_API_KEY || '',
+    phoneNumberId: process.env.KAPSO_PHONE_NUMBER_ID || '',
+    businessAccountId: process.env.KAPSO_BUSINESS_ACCOUNT_ID || '',
+    baseUrl: process.env.KAPSO_BASE_URL || 'https://api.kapso.ai/meta/whatsapp/v24.0',
+  },
   twilio: {
     accountSid: process.env.TWILIO_ACCOUNT_SID || '',
     authToken: process.env.TWILIO_AUTH_TOKEN || '',

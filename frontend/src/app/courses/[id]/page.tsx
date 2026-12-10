@@ -31,6 +31,8 @@ function Registration() {
   const [runners, setRunners] = useState<RunnerInput[]>([emptyRunner()]);
   const [pay, setPay] = useState<{ paymentMethod: 'mobile_money' | 'card'; payerPhone: string }>({ paymentMethod: 'mobile_money', payerPhone: '' });
   const [busy, setBusy] = useState(false);
+  // Meta asks for an explicit opt-in: unticked until ticked
+  const [whatsapp, setWhatsapp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PaymentStart | null>(null);
   const tz = event?.timeZone;
@@ -58,6 +60,7 @@ function Registration() {
       const body = {
         runners: runners.map(r => ({ ...r, answers: Object.fromEntries(Object.entries(r.answers).filter(([, a]) => a !== '')) })),
         ...(total > 0 && { paymentMethod: pay.paymentMethod, payerPhone: pay.payerPhone.trim() || undefined }),
+        whatsapp,
       };
       // Signed in: the order goes to the account; otherwise to the first runner's number, no SMS code
       const res = signedIn ? await runnerApi.register(eventId, { ...body, waitlistToken }) : await publicRaceApi.register(eventId, body);
@@ -177,6 +180,10 @@ function Registration() {
                 <p className="text-xs text-[#555]">Les places sont réservées 15 minutes pendant le paiement. Le prix affiché est le prix final.</p>
               </div>
             )}
+            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[15px]">
+              <input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} className="mt-1 h-4 w-4 flex-shrink-0 accent-black" />
+              <span>Recevoir aussi {runners.length > 1 ? 'les dossards' : 'mon dossard'} sur WhatsApp, au numéro {signedIn ? 'de mon compte' : 'du coureur 1'}</span>
+            </label>
             {error && <p className="mt-4 rounded-xl bg-white px-4 py-3 text-[15px] font-medium text-red-600">{error}</p>}
             <button type="submit" disabled={busy || !runners.every(r => r.raceId)} className="mt-5 flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-black text-lg font-bold uppercase text-white disabled:opacity-50">
               {busy && <Loader2 className="h-5 w-5 animate-spin" />}

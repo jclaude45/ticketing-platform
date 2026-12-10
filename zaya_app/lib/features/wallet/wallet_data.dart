@@ -4,6 +4,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/session.dart';
 import '../../core/storage.dart';
+import '../races/races_data.dart';
 
 /// Ticket of the wallet (GET /customer/tickets)
 class WalletTicket {
@@ -27,6 +28,13 @@ class WalletTicket {
   final DateTime end;
   final String? bannerUrl;
 
+  /// Can be given to someone else (bought, not used, before the event)
+  final bool transferable;
+
+  /// « App only » event: the key of the QR that changes every [rotationStep] seconds
+  final String? rotationKey;
+  final int rotationStep;
+
   const WalletTicket({
     required this.id,
     required this.serial,
@@ -45,6 +53,9 @@ class WalletTicket {
     required this.start,
     required this.end,
     this.bannerUrl,
+    this.transferable = false,
+    this.rotationKey,
+    this.rotationStep = 30,
   });
 
   /// Still to come (or on now): over 6 hours after its end it goes to « Passés »
@@ -72,6 +83,9 @@ class WalletTicket {
       start: DateTime.parse(e['startDate'] as String),
       end: DateTime.parse(e['endDate'] as String),
       bannerUrl: e['bannerUrl'] as String?,
+      transferable: j['transferable'] == true,
+      rotationKey: (j['rotation'] as Map?)?['key'] as String?,
+      rotationStep: ((j['rotation'] as Map?)?['step'] as num?)?.toInt() ?? 30,
     );
   }
 }
@@ -80,6 +94,9 @@ class WalletTicket {
 class WalletState {
   final bool signedIn;
   final List<WalletTicket> tickets;
+
+  /// Race registrations (bibs) to the customer's number
+  final List<MyRegistration> registrations;
 
   /// When the copy shown was received; null before the first load
   final DateTime? savedAt;
@@ -91,6 +108,7 @@ class WalletState {
   const WalletState({
     this.signedIn = true,
     this.tickets = const [],
+    this.registrations = const [],
     this.savedAt,
     this.loading = false,
     this.error,
@@ -98,8 +116,11 @@ class WalletState {
 
   static const signedOut = WalletState(signedIn: false);
 
+  bool get isEmpty => tickets.isEmpty && registrations.isEmpty;
+
   WalletState copyWith({
     List<WalletTicket>? tickets,
+    List<MyRegistration>? registrations,
     DateTime? savedAt,
     bool? loading,
     ApiException? error,
@@ -107,6 +128,7 @@ class WalletState {
   }) => WalletState(
     signedIn: signedIn,
     tickets: tickets ?? this.tickets,
+    registrations: registrations ?? this.registrations,
     savedAt: savedAt ?? this.savedAt,
     loading: loading ?? this.loading,
     error: clearError ? null : error ?? this.error,
@@ -150,6 +172,7 @@ class WalletController extends Notifier<WalletState> {
     if (saved != null) {
       state = state.copyWith(
         tickets: _parse(saved['tickets'] as List? ?? const []),
+        registrations: _parseRegistrations(saved['registrations'] as List? ?? const []),
         savedAt: DateTime.tryParse(saved['savedAt'] as String? ?? ''),
       );
     }
@@ -160,10 +183,15 @@ class WalletController extends Notifier<WalletState> {
     if (!state.signedIn) return;
     state = state.copyWith(loading: true, clearError: true);
     try {
-      final list = await ApiClient.instance.get('/customer/tickets') as List;
-      await _store.saveWallet(list);
+      final both = await Future.wait([
+        ApiClient.instance.get('/customer/tickets'),
+        ApiClient.instance.get('/customer/registrations'),
+      ]);
+      final list = both[0] as List, registrations = both[1] as List;
+      await _store.saveWallet(list, registrations);
       state = state.copyWith(
         tickets: _parse(list),
+        registrations: _parseRegistrations(registrations),
         savedAt: DateTime.now(),
         loading: false,
       );
@@ -172,7 +200,34 @@ class WalletController extends Notifier<WalletState> {
     }
   }
 
+  /// Sends the account's number an SMS with the ticket's link; returns the number it went to
+  Future<({String? sentTo, ApiException? error})> sendBySms(String ticketId) async {
+    try {
+      final r = await ApiClient.instance.post('/customer/tickets/$ticketId/sms') as Map<String, dynamic>;
+      return (sentTo: r['sentTo'] as String?, error: null);
+    } catch (e) {
+      return (sentTo: null, error: ApiException.from(e));
+    }
+  }
+
+  /// Gives a ticket to another number; returns the server's message on refusal
+  Future<ApiException?> transfer(String ticketId, {required String phone, required String name}) async {
+    try {
+      await ApiClient.instance.post('/customer/tickets/$ticketId/transfer', {'phone': phone, 'name': name});
+    } catch (e) {
+      return ApiException.from(e);
+    }
+    // The ticket leaves this wallet (and its offline copy)
+    state = state.copyWith(tickets: state.tickets.where((t) => t.id != ticketId).toList());
+    await refresh();
+    return null;
+  }
+
   List<WalletTicket> _parse(List<dynamic> list) => list
       .map((t) => WalletTicket.fromJson(t as Map<String, dynamic>))
+      .toList();
+
+  List<MyRegistration> _parseRegistrations(List<dynamic> list) => list
+      .map((r) => MyRegistration.fromJson(r as Map<String, dynamic>))
       .toList();
 }

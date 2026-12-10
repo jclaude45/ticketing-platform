@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/storage/local_database.dart';
@@ -77,6 +78,32 @@ class ScannerLocalSourceImpl implements ScannerLocalSource {
     }
     if (ticket['serial_number'] != ref.serial) {
       return refused(ValidationStatus.fraudulent, 'Le QR code ne correspond pas au billet : billet falsifié.', ticket);
+    }
+
+    // « App only » event: a bought ticket enters with the ZAYA app's code of the moment. A
+    // fixed QR (screenshot, PDF) is turned away; the ticket itself stays valid.
+    if (ticket['rotating'] == 1) {
+      final pack = await database.getOfflinePack(eventId);
+      final key = pack?['rotation_key'] as String?;
+      final code = ticketQrRotation(qrCode);
+      final ok = key != null &&
+          rotationCodeValid(
+            eventKey: base64Decode(key),
+            stepSeconds: (pack?['rotation_step'] as int?) ?? 30,
+            ticketId: ref.id,
+            serial: ref.serial,
+            code: code,
+            at: scannedAt,
+          );
+      if (!ok) {
+        return refused(
+          ValidationStatus.error,
+          code == null
+              ? 'Billet à présenter dans l’app ZAYA : son QR change toutes les 30 secondes (capture ou PDF refusés).'
+              : 'QR expiré : demandez d’ouvrir le billet dans l’app ZAYA (capture d’écran, ou heure du téléphone fausse).',
+          ticket,
+        );
+      }
     }
 
     // Validity days of the tariff (several = a pass, one entry a day), as on the server

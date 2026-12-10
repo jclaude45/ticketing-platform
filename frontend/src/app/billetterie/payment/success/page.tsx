@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AlertCircle, ChevronLeft, Download, Loader2, ShoppingBag } from 'lucide-react';
 import { publicApi } from '@/lib/api';
 import { TicketVisual } from '@/components/billetterie/TicketCard';
+import { AppOnlyNotice } from '@/components/billetterie/AppOnlyNotice';
 
 type TicketRow = {
   ticketId: string;
@@ -96,6 +97,9 @@ function SuccessContent() {
               </p>
             </div>
 
+            {tickets.some((t: any) => t.appOnly) ? (
+              <AppOnlyNotice count={tickets.length} className="mt-8" />
+            ) : (
             <div className="mt-8 space-y-6">
               {tickets.map((t, i) => (
                 <div key={t.ticketId} className="flex flex-col items-center">
@@ -124,6 +128,7 @@ function SuccessContent() {
                 </div>
               ))}
             </div>
+            )}
 
             {merchOrder && (
               <div className="mt-8 rounded-[24px] border border-[#c9c9c9] p-5">
@@ -146,7 +151,9 @@ function SuccessContent() {
               </div>
             )}
 
-            <p className="mt-8 text-center text-sm text-[#555]">Présentez le QR code à l’entrée, sur votre téléphone ou imprimé.</p>
+            {!tickets.some((t: any) => t.appOnly) && (
+              <p className="mt-8 text-center text-sm text-[#555]">Présentez le QR code à l’entrée, sur votre téléphone ou imprimé.</p>
+            )}
           </>
         )}
 

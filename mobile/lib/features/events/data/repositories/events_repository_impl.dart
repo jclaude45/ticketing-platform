@@ -58,6 +58,9 @@ class EventsRepositoryImpl implements EventsRepository {
       tickets,
       full: pack['full'] == true,
       generatedAt: pack['generatedAt'] as String,
+      rotation: pack['rotation'] is Map
+          ? (key: pack['rotation']['key'] as String, step: (pack['rotation']['step'] as num?)?.toInt() ?? 30)
+          : null,
     );
     return (await localSource.getOfflinePack(eventId))!;
   }

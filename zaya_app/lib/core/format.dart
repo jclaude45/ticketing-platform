@@ -52,6 +52,9 @@ class Fmt {
   static String day(DateTime d) =>
       DateFormat('EEE d MMM yyyy', 'fr').format(kinshasa(d));
 
+  /// A calendar date as picked (birth date): « 12 mars 1990 », no time zone shift
+  static String dayDate(DateTime d) => DateFormat('d MMMM yyyy', 'fr').format(d);
+
   static String dayTime(DateTime d) =>
       DateFormat("EEE d MMM 'à' HH:mm", 'fr').format(kinshasa(d));
 

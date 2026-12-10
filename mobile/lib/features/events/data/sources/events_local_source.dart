@@ -9,7 +9,7 @@ abstract class EventsLocalSource {
   Future<void> saveEvent(EventModel event);
   Future<void> updateCheckedIn(String eventId, int checkedIn);
   Future<int> getLocalTicketCount(String eventId);
-  Future<void> saveOfflinePack(String eventId, List<Map<String, dynamic>> tickets, {required bool full, required String generatedAt});
+  Future<void> saveOfflinePack(String eventId, List<Map<String, dynamic>> tickets, {required bool full, required String generatedAt, ({String key, int step})? rotation});
   Future<OfflinePackInfo?> getOfflinePack(String eventId);
   Future<String?> getOfflinePackGeneratedAt(String eventId);
   Future<List<String>> getOfflinePackEventIds();
@@ -55,8 +55,8 @@ class EventsLocalSourceImpl implements EventsLocalSource {
   }
 
   @override
-  Future<void> saveOfflinePack(String eventId, List<Map<String, dynamic>> tickets, {required bool full, required String generatedAt}) {
-    return database.saveOfflinePack(eventId, tickets, full: full, generatedAt: generatedAt);
+  Future<void> saveOfflinePack(String eventId, List<Map<String, dynamic>> tickets, {required bool full, required String generatedAt, ({String key, int step})? rotation}) {
+    return database.saveOfflinePack(eventId, tickets, full: full, generatedAt: generatedAt, rotation: rotation);
   }
 
   @override
