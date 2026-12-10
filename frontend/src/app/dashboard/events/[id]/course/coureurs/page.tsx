@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Loader2, Search, Send, Users, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PageHeader } from '@/components/common/PageHeader';
-import { Pill, RaceNav, SelectField } from '@/components/races/race-ui';
+import { Pill, RaceNav, SelectField, runnersListKey } from '@/components/races/race-ui';
 import { CERTIFICATE_STATUS, RUNNER_CHANNELS, RUNNER_STATUS, racesApi, saveBlob, type CertificateStatus, type RunnerChannel, type RunnerFilters, type RunnerRow, type RunnerStatus } from '@/lib/races';
 import { formatDrcPhone } from '@/lib/phone';
 import { useEvent } from '@/hooks/useEvents';
@@ -36,6 +36,11 @@ function Runners() {
     page: Number(params.get('page')) || 1,
   };
   const [search, setSearch] = useState(filters.q ?? '');
+  // A runner's page goes back to this list with the same filters and page
+  const query = params.toString();
+  useEffect(() => {
+    try { sessionStorage.setItem(runnersListKey(eventId), query); } catch { /* storage blocked: back to the plain list */ }
+  }, [eventId, query]);
   const [resending, setResending] = useState(false);
 
   const setFilter = (patch: Record<string, string | undefined>) => {

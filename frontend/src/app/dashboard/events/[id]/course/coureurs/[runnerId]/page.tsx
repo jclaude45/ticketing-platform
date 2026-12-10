@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Download, FileText, Loader2, Send, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { money } from '@/components/billing/payout-format';
-import { Pill, dateFr, inputClass } from '@/components/races/race-ui';
+import { Pill, RaceNav, dateFr, inputClass, runnersListKey } from '@/components/races/race-ui';
 import { apiError, CERTIFICATE_STATUS, racesApi, RUNNER_CHANNELS, RUNNER_STATUS, saveBlob, type RunnerChannel, type RunnerDetail } from '@/lib/races';
 import { smsSegments, toGsm } from '@/lib/gsm';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezone';
@@ -55,6 +55,15 @@ export default function RunnerPage() {
   const [refundReason, setRefundReason] = useState('');
   const [refunding, setRefunding] = useState(false);
   const [preview, setPreview] = useState<{ url: string; type: string } | null>(null);
+
+  // Back to the list as it was left (filters, search, page)
+  const [listHref, setListHref] = useState(`/dashboard/events/${eventId}/course/coureurs`);
+  useEffect(() => {
+    try {
+      const q = sessionStorage.getItem(runnersListKey(eventId));
+      if (q) setListHref(`/dashboard/events/${eventId}/course/coureurs?${q}`);
+    } catch { /* storage blocked: the plain list */ }
+  }, [eventId]);
 
   useEffect(() => { if (r) setBib(r.bibNumber ? String(r.bibNumber) : ''); }, [r]);
   // The certificate is shown from a private blob, released when leaving
@@ -109,8 +118,17 @@ export default function RunnerPage() {
     onError: fail('Remboursement impossible'),
   });
 
+  const back = (
+    <>
+      <RaceNav eventId={eventId} />
+      <Link href={listHref} className="inline-flex items-center gap-2 rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-black transition-colors hover:border-black dark:border-gray-600 dark:text-white dark:hover:border-white">
+        <ArrowLeft className="h-4 w-4" /> Retour à la liste des coureurs
+      </Link>
+    </>
+  );
+
   if (isLoading || !r) {
-    return <div className="flex h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>;
+    return <div>{back}<div className="flex h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div></div>;
   }
 
   const confirmed = r.status === 'CONFIRMED';
@@ -124,9 +142,7 @@ export default function RunnerPage() {
 
   return (
     <div className="space-y-6 pb-10">
-      <Link href={`/dashboard/events/${eventId}/course/coureurs`} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-black dark:hover:text-white">
-        <ArrowLeft className="h-4 w-4" /> Coureurs
-      </Link>
+      <div>{back}</div>
 
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-200 pb-5 dark:border-gray-800">
         <div>
