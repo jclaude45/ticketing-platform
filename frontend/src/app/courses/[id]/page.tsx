@@ -184,7 +184,7 @@ function Registration() {
             )}
             <label className="mt-4 flex cursor-pointer items-start gap-2 text-[15px]">
               <input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} className="mt-1 h-4 w-4 flex-shrink-0 accent-black" />
-              <span>Recevoir aussi {runners.length > 1 ? 'les dossards' : 'mon dossard'} sur WhatsApp, au numéro {signedIn ? 'de mon compte' : 'du coureur 1'}</span>
+              <span>Recevoir aussi {runners.length > 1 ? 'les dossards' : 'le dossard'} sur WhatsApp, au numéro {runners.length > 1 ? 'de chaque coureur' : 'du coureur'}{signedIn ? ' et de mon compte' : ''}</span>
             </label>
             {!signedIn && <Captcha className="mt-4 flex justify-center" />}
             {error && <p className="mt-4 rounded-xl bg-white px-4 py-3 text-[15px] font-medium text-red-600">{error}</p>}

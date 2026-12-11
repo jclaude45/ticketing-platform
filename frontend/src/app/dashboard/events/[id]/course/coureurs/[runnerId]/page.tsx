@@ -332,12 +332,12 @@ function RunnerMessages({ eventId, runner: r, onDone }: { eventId: string; runne
   const reachable = (c: RunnerChannel) => (c === 'email' ? !!r.email?.trim() : c === 'whatsapp' ? r.whatsappAccepted : true);
   const missing = RUNNER_CHANNELS.filter(c => !r[c.field] && reachable(c.key));
 
-  const notify = async (channels: RunnerChannel[], key: RunnerChannel | 'missing') => {
+  const notify = async (channels: RunnerChannel[], key: RunnerChannel | 'missing', consent = false) => {
     setBusy(key);
     const done: string[] = [];
     try {
       for (const c of channels) {
-        const res = await racesApi.notifyRunner(eventId, r.id, c);
+        const res = await racesApi.notifyRunner(eventId, r.id, c, consent);
         if (res.sent) done.push(RUNNER_CHANNELS.find(x => x.key === c)!.label);
         else if (res.message) toast(res.message, { duration: 8000 });
       }
@@ -381,10 +381,23 @@ function RunnerMessages({ eventId, runner: r, onDone }: { eventId: string; runne
                     <span className="font-semibold text-black dark:text-white">{c.label}</span>
                     <span className={cn('ml-2', at ? 'text-green-700 dark:text-green-400' : ok ? 'text-red-600' : 'text-gray-400')}>
                       {at ? `reçue le ${new Date(at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
-                        : !ok ? (c.key === 'email' ? 'pas d’adresse e-mail' : 'numéro qui n’a pas accepté WhatsApp')
+                        : !ok ? (c.key === 'email' ? 'pas d’adresse e-mail' : 'pas d’accord WhatsApp enregistré')
                           : 'pas encore reçue'}
                     </span>
                   </span>
+                  {!ok && c.key === 'whatsapp' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Le coureur a-t-il accepté de recevoir son dossard sur WhatsApp à ce numéro ? Son accord est enregistré et le dossard lui est envoyé.')) void notify(['whatsapp'], 'whatsapp', true);
+                      }}
+                      disabled={busy !== null}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-xs font-semibold hover:border-black disabled:opacity-50 dark:border-gray-700"
+                    >
+                      {busy === 'whatsapp' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                      Il accepte WhatsApp
+                    </button>
+                  )}
                   {ok && (
                     <button
                       type="button"

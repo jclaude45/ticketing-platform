@@ -201,6 +201,9 @@ export class UpdateRunnerDto {
 
 export class NotifyRunnerDto {
   @ApiProperty({ enum: ['sms', 'email', 'whatsapp'] }) @IsIn(['sms', 'email', 'whatsapp']) channel: 'sms' | 'email' | 'whatsapp';
+
+  @ApiPropertyOptional({ description: 'WhatsApp: the organizer confirms the runner agreed (asked in person); their number is then opted in' })
+  @IsOptional() @IsBoolean() consent?: boolean;
 }
 
 export class NotifyMissingDto {

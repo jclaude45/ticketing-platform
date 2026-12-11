@@ -420,7 +420,7 @@ export class OrganizerRunnersController {
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ApiOperation({ summary: 'Send a runner their confirmation again (SMS, e-mail or WhatsApp)' })
   notifyRunner(@Param('eventId') eventId: string, @Param('id') id: string, @CurrentUser() user: any, @Body() dto: NotifyRunnerDto) {
-    return this.runners.notifyRunner(eventId, id, user.id, user.role, dto.channel);
+    return this.runners.notifyRunner(eventId, id, user.id, user.role, dto.channel, dto.consent === true);
   }
 
   @Post('runners/:id/sms')
