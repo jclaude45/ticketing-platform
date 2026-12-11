@@ -13,6 +13,8 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RacesService } from './races.service';
 import { RegistrationsService } from './registrations.service';
+import { TurnstileService } from '../auth/turnstile.service';
+import { clientIp } from '../common/client-ip';
 import { RunnerRequestsService } from './runner-requests.service';
 import { OrganizerRunnersService } from './organizer-runners.service';
 import { MAX_RUNNER_FILE } from './private-files';
@@ -254,14 +256,17 @@ export class RegistrationsController {
 @ApiTags('Races')
 @Controller('public')
 export class PublicRegistrationsController {
-  constructor(private readonly registrations: RegistrationsService) {}
+  constructor(private readonly registrations: RegistrationsService, private readonly turnstile: TurnstileService) {}
 
   @Post('events/:eventId/registrations')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Register runners without signing in (the order goes to the first runner\'s number)' })
-  register(@Param('eventId') eventId: string, @Body() dto: RaceRegisterDto) {
-    return this.registrations.registerWithoutAccount(eventId, dto);
+  async register(@Req() req: any, @Param('eventId') eventId: string, @Body() dto: RaceRegisterDto) {
+    // No account and no SMS code here: robots are stopped by the anti-robot check
+    await this.turnstile.verify(dto.captcha, clientIp(req));
+    const { captcha, ...registration } = dto;
+    return this.registrations.registerWithoutAccount(eventId, registration);
   }
 }
 
