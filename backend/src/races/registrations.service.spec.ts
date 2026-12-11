@@ -32,6 +32,7 @@ function setup(opts: { others?: any[]; maxFree?: number } = {}) {
   };
   prisma.participant.update = jest.fn();
   prisma.participantHistory = { create: jest.fn() };
+  prisma.emailSuppression = { findMany: jest.fn().mockResolvedValue([]) };
   prisma.$transaction = jest.fn((fn: any) => fn(prisma));
   const payments: any = { initiateRaceOrder: jest.fn().mockResolvedValue({ reference: 'ZAYA-1', status: 'pending_validation' }) };
   const config: any = { get: () => undefined };
@@ -134,6 +135,8 @@ describe('RegistrationsService.sendConfirmations', () => {
         race: { name: '5 km', distanceKm: 5, startAt: new Date('2027-06-13T07:30:00Z') },
       }]) },
       event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'Marathon de Kinshasa', venue: 'Boulevard', city: 'Kinshasa', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+
+      emailSuppression: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new RegistrationsService(prisma, {} as any, { generateQRCodeBuffer: jest.fn().mockResolvedValue(Buffer.from('qr')) } as any, { get: () => undefined } as any);
     const sendMail = jest.fn().mockResolvedValue({});
@@ -184,6 +187,7 @@ describe('RegistrationsService.sendConfirmations', () => {
     const prisma: any = {
       participant: { findMany: jest.fn().mockResolvedValue([{ id: 'p1', eventId: 'ev', email: 'g@example.com', phone: '243891234567', firstName: 'G', bibNumber: 1, tshirtSize: null, race: { name: '5 km', distanceKm: 5, startAt: new Date() } }]) },
       event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'M', venue: 'B', city: 'K', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+      emailSuppression: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const sms: any = { enabled: true, send: jest.fn().mockRejectedValue(new Error('Crédits SMS épuisés')) };
     const service = new RegistrationsService(prisma, {} as any, { generateQRCodeBuffer: jest.fn().mockResolvedValue(Buffer.from('qr')) } as any, { get: () => undefined } as any, undefined, undefined, sms);
@@ -217,3 +221,43 @@ describe('RegistrationsService.sendConfirmations', () => {
   });
 });
 
+describe('RegistrationsService: runners\' addresses (bounces got ZAYA\'s mail suspended)', () => {
+  const runner = (id: string, email: string) => ({ id, eventId: 'ev', email, phone: null, firstName: 'G', bibNumber: 1, tshirtSize: null, race: { name: '5 km', distanceKm: 5, startAt: new Date() } });
+  const make = (suppressed: string[], verdicts?: Record<string, string>) => {
+    const prisma: any = {
+      participant: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([runner('p1', 'ok@example.com'), runner('p2', 'Bounced@example.com'), runner('p3', 'fake@example.com')]) },
+      event: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'M', venue: 'B', city: 'K', timeZone: 'Africa/Kinshasa', raceSettings: null }) },
+      emailSuppression: { findMany: jest.fn().mockResolvedValue(suppressed.map((email) => ({ email }))) },
+    };
+    const verifier: any = verdicts ? { enabled: true, verify: jest.fn(async (e: string[]) => new Map(e.map((x) => [x, verdicts[x] ?? 'unknown']))) } : undefined;
+    const service = new RegistrationsService(prisma, {} as any, { generateQRCodeBuffer: jest.fn().mockResolvedValue(Buffer.from('qr')) } as any, { get: () => undefined } as any, undefined, undefined, undefined, verifier);
+    const sendMail = jest.fn().mockResolvedValue({});
+    (service as any).mailer = { sendMail };
+    return { service, sendMail, verifier };
+  };
+
+  it('never e-mails an address that bounced', async () => {
+    const { service, sendMail } = make(['bounced@example.com']);
+    const outcome = await service.sendConfirmations(['p1', 'p2', 'p3'], ['email']);
+    expect(sendMail.mock.calls.map((c: any) => c[0].to)).toEqual(['ok@example.com', 'fake@example.com']);
+    expect(outcome.email).toMatchObject({ sent: 2, failed: 1 });
+  });
+
+  it('with Mails.so on, e-mails only the addresses found deliverable', async () => {
+    const { service, sendMail } = make([], { 'ok@example.com': 'deliverable', 'bounced@example.com': 'risky', 'fake@example.com': 'undeliverable' });
+    const outcome = await service.sendConfirmations(['p1', 'p2', 'p3'], ['email']);
+    expect(sendMail.mock.calls.map((c: any) => c[0].to)).toEqual(['ok@example.com']);
+    expect(outcome.email).toMatchObject({ sent: 1, failed: 2 });
+  });
+
+  it('refuses at registration an address that does not exist, so the runner corrects it', async () => {
+    const { service } = make([], { 'fake@example.com': 'undeliverable' });
+    await expect((service as any).assertMailboxes(['ok@example.com', 'Fake@example.com'])).rejects.toThrow('fake@example.com n’existe pas');
+    await expect((service as any).assertMailboxes(['ok@example.com'])).resolves.toBeUndefined();
+  });
+
+  it('refuses at registration an address that bounced before', async () => {
+    const { service } = make(['bounced@example.com']);
+    await expect((service as any).assertMailboxes(['bounced@example.com'])).rejects.toThrow('bounced@example.com');
+  });
+});

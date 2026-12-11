@@ -13,6 +13,7 @@ import { formatDrcPhone, normalizeDrcPhone } from '../common/phone';
 import { CustomerAuthService } from '../customer/customer-auth.service';
 import { flexPayReference } from '../common/flexpay-reference';
 import { assertMailDomain } from '../common/email/mail-domain';
+import { EmailVerifierService } from '../common/email/email-verifier.service';
 import { details, emailLayout, emailText, esc, note, p } from '../common/email/layout';
 import { countTaken, FormField } from '../invitations/guest-form';
 import { activeTier } from './race-rules';
@@ -52,6 +53,7 @@ export class RegistrationsService {
     @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly queue?: Queue,
     @Optional() private readonly whatsapp?: WhatsappService,
     @Optional() private readonly sms?: SmsService,
+    @Optional() private readonly verifier?: EmailVerifierService,
   ) {
     const host = this.config.get<string>('email.host');
     const user = this.config.get<string>('email.user');
@@ -136,6 +138,7 @@ export class RegistrationsService {
       throw new BadRequestException(`${maxFree} inscription${maxFree > 1 ? 's' : ''} gratuite${maxFree > 1 ? 's' : ''} au plus par commande`);
     }
     await Promise.all([...new Set(lines.map((l) => l.runner.email))].map((e) => assertMailDomain(e)));
+    await this.assertMailboxes(lines.map((l) => l.runner.email));
 
     // A waiting-list invitation: the first runner of its race takes the place held for it
     let invited: { raceId: string; index: number } | null = null;
@@ -443,8 +446,14 @@ export class RegistrationsService {
     }
     const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('fr-FR', { timeZone: event.timeZone, ...o });
 
+    const mailable = await this.mailable(runners.map((r) => r.email ?? ''));
     for (const r of runners) {
       if (!r.email?.trim()) continue;
+      if (!mailable.has(r.email.trim().toLowerCase())) {
+        outcome.email.failed++;
+        outcome.email.error = 'Adresse e-mail introuvable ou non vérifiée : pas d’envoi';
+        continue;
+      }
       const start = fmt(r.race.startAt, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       const qr = await this.qrcode.generateQRCodeBuffer(bibQrContent(r.id), 360);
       const certificate = event.raceSettings?.certificateRequired;
@@ -496,5 +505,38 @@ export class RegistrationsService {
       }
     }
     return outcome;
+  }
+
+  /**
+   * Runners' addresses must exist: made-up ones (the e-mail is asked of everyone) bounce, and
+   * bounces got ZAYA's mail suspended. An address that bounced before or that Mails.so finds
+   * undeliverable is refused at registration, so the runner corrects it there.
+   */
+  private async assertMailboxes(addresses: string[]) {
+    const emails = [...new Set(addresses.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    if (!emails.length) return;
+    const suppressed = await this.prisma.emailSuppression.findMany({ where: { email: { in: emails } }, select: { email: true } });
+    const verdicts = this.verifier?.enabled ? await this.verifier.verify(emails) : new Map<string, string>();
+    const bad = emails.find((e) => suppressed.some((s) => s.email === e) || verdicts.get(e) === 'undeliverable');
+    if (bad) {
+      throw new BadRequestException(`L’adresse e-mail ${bad} n’existe pas ou ne reçoit pas les e-mails : vérifiez-la ou indiquez-en une autre`);
+    }
+  }
+
+  /**
+   * The addresses a race confirmation may go to: never one that bounced or complained, and,
+   * with Mails.so on, only those it found deliverable (risky, unknown or unchecked ones get
+   * the SMS and WhatsApp only; « Renvoyer la confirmation » tries them again later)
+   */
+  private async mailable(addresses: string[]): Promise<Set<string>> {
+    const emails = [...new Set(addresses.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    if (!emails.length) return new Set();
+    const suppressed = new Set(
+      (await this.prisma.emailSuppression.findMany({ where: { email: { in: emails } }, select: { email: true } })).map((s) => s.email),
+    );
+    const open = emails.filter((e) => !suppressed.has(e));
+    if (!this.verifier?.enabled) return new Set(open);
+    const verdicts = await this.verifier.verify(open);
+    return new Set(open.filter((e) => verdicts.get(e) === 'deliverable'));
   }
 }
