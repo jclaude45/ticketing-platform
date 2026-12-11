@@ -197,7 +197,7 @@ export const publicRaceApi = {
     })),
   races: async (eventId: string) => unwrap<PublicRaces>(await client.get(`/public/events/${eventId}/races`)),
   /** Without an account: no SMS code; the bibs show up after signing in with the first runner's number */
-  register: async (eventId: string, body: { runners: RunnerInput[] } & PayChoice) =>
+  register: async (eventId: string, body: { runners: RunnerInput[]; captcha?: string } & PayChoice) =>
     unwrap<PaymentStart>(await client.post(`/public/events/${eventId}/registrations`, body)),
   related: async (eventId: string) =>
     unwrap<{ sameOrganizer: RelatedRace[]; similar: RelatedRace[] }>(await client.get(`/public/events/${eventId}/races/related`)),

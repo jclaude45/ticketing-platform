@@ -1,3 +1,4 @@
+import { TurnstileService } from '../auth/turnstile.service';
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -24,7 +25,7 @@ import { SubscriptionModule } from '../subscription/subscription.module';
 @Module({
   imports: [PrismaModule, SubscriptionModule, PaymentModule, CustomerModule, QrcodeModule, StorageModule, BullModule.registerQueue({ name: RACE_QUEUE })],
   controllers: [RacesController, PublicRacesController, RegistrationsController, PublicRegistrationsController, RunnerRequestsController, PublicRaceLinksController, OrganizerRunnersController, BibPickupController, PublicRaceSearchController, OrganizerResultsController, PublicResultsController, RunnerReviewsController, OrganizerReviewsController, PublicReviewsController],
-  providers: [BibPickupService, RaceResultsService, PublicResultsService, RaceReviewsService, RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor],
+  providers: [BibPickupService, RaceResultsService, PublicResultsService, RaceReviewsService, RacesService, RegistrationsService, RunnerRequestsService, OrganizerRunnersService, PrivateFilesService, RaceNotifier, RaceJobsProcessor, TurnstileService],
   exports: [RacesService],
 })
 export class RacesModule {}

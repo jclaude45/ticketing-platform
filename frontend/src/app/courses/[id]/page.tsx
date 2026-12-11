@@ -9,6 +9,8 @@ import { money } from '@/components/billetterie/Shop';
 import { PhoneSignIn, useSignedIn } from '@/components/courses/PhoneSignIn';
 import { PaymentWait } from '@/components/courses/PaymentWait';
 import { RunnerFields, emptyRunner, field, questionsFor } from '@/components/courses/RunnerFields';
+import { Captcha } from '@/components/auth/Captcha';
+import { takeCaptcha } from '@/lib/captcha';
 import { publicRaceApi, raceTime, runnerApi, runnerError, type PaymentStart, type RunnerInput } from '@/lib/runner';
 
 export default function RegistrationPage() {
@@ -63,7 +65,7 @@ function Registration() {
         whatsapp,
       };
       // Signed in: the order goes to the account; otherwise to the first runner's number, no SMS code
-      const res = signedIn ? await runnerApi.register(eventId, { ...body, waitlistToken }) : await publicRaceApi.register(eventId, body);
+      const res = signedIn ? await runnerApi.register(eventId, { ...body, waitlistToken }) : await publicRaceApi.register(eventId, { ...body, captcha: takeCaptcha() });
       if (res.redirectUrl) { window.location.href = res.redirectUrl; return; }
       setResult(res);
       window.scrollTo({ top: 0 });
@@ -184,6 +186,7 @@ function Registration() {
               <input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} className="mt-1 h-4 w-4 flex-shrink-0 accent-black" />
               <span>Recevoir aussi {runners.length > 1 ? 'les dossards' : 'mon dossard'} sur WhatsApp, au numéro {signedIn ? 'de mon compte' : 'du coureur 1'}</span>
             </label>
+            {!signedIn && <Captcha className="mt-4 flex justify-center" />}
             {error && <p className="mt-4 rounded-xl bg-white px-4 py-3 text-[15px] font-medium text-red-600">{error}</p>}
             <button type="submit" disabled={busy || !runners.every(r => r.raceId)} className="mt-5 flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-black text-lg font-bold uppercase text-white disabled:opacity-50">
               {busy && <Loader2 className="h-5 w-5 animate-spin" />}

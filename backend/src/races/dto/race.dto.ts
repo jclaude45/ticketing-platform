@@ -156,6 +156,9 @@ export class RaceRegisterDto {
   @ApiPropertyOptional({ description: 'Mobile money number that pays; the account\'s number when left out' })
   @IsOptional() @IsString() @MaxLength(30) payerPhone?: string;
 
+  @ApiPropertyOptional({ description: 'Cloudflare Turnstile token (anti-robot), asked when registering without an account' })
+  @IsOptional() @IsString() @MaxLength(2048) captcha?: string;
+
   @ApiPropertyOptional({ description: 'The bibs on WhatsApp too: the registering number agrees (Meta\'s opt-in)' })
   @IsOptional() @IsBoolean() whatsapp?: boolean;
 
