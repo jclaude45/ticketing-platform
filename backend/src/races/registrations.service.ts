@@ -87,7 +87,11 @@ export class RegistrationsService {
   }
 
   async register(customer: Customer, eventId: string, dto: RaceRegisterDto) {
-    if (dto.whatsapp) await this.whatsapp?.optIn(customer.phone, 'race');
+    // The box says « au numéro de chaque coureur »: each runner's number agrees, not only the
+    // registering one (an agent on the ground registers runners with their own numbers)
+    if (dto.whatsapp) {
+      for (const phone of new Set([customer.phone, ...dto.runners.map((r) => r.phone)])) await this.whatsapp?.optIn(phone, 'race');
+    }
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
       select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true },

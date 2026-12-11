@@ -1,3 +1,4 @@
+import { WhatsappService } from '../common/whatsapp/whatsapp.service';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CertificateStatus, EventType, ParticipantStatus, Prisma, Role, WaitlistStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,6 +41,7 @@ export class OrganizerRunnersService {
     private readonly sms: SmsService,
     private readonly subscriptions: SubscriptionService,
     @Optional() @Inject(RACE_QUEUE_TOKEN) private readonly queue?: Queue,
+    @Optional() private readonly whatsapp?: WhatsappService,
   ) {}
 
   private async assertEvent(eventId: string, userId: string, role: Role) {
@@ -57,12 +59,14 @@ export class OrganizerRunnersService {
   }
 
   /** Sends a runner their confirmation again, this way: what happened */
-  async notifyRunner(eventId: string, participantId: string, userId: string, role: Role, channel: RunnerChannel) {
+  async notifyRunner(eventId: string, participantId: string, userId: string, role: Role, channel: RunnerChannel, consent = false) {
     await this.assertEvent(eventId, userId, role);
     const r = await this.runnerOf(eventId, participantId);
     if (r.status !== ParticipantStatus.CONFIRMED || r.bibNumber == null) throw new BadRequestException('Seul un coureur confirmé avec un dossard reçoit sa confirmation');
     if (channel === 'sms' && !this.sms.enabled) throw new BadRequestException('Les SMS ne sont pas configurés');
     if (channel === 'email' && !r.email?.trim()) throw new BadRequestException('Ce coureur n’a pas d’adresse e-mail');
+    // The organizer asked the runner in person (registration on the ground): their number agrees
+    if (channel === 'whatsapp' && consent) await this.whatsapp?.optIn(r.phone, 'organizer');
     const outcome = (await this.registrations.sendConfirmations([r.id], [channel]))[channel];
     if (outcome.sent) return { sent: true };
     if (channel === 'whatsapp') {

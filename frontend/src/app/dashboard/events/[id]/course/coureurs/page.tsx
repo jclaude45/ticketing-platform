@@ -180,7 +180,7 @@ function ConfirmationBadges({ runner }: { runner: RunnerRow }) {
         return (
           <span
             key={c.key}
-            title={at ? `${c.label} reçu le ${new Date(at).toLocaleString('fr-FR')}` : unreachable ? 'WhatsApp non accepté par ce numéro' : `${c.label} pas encore reçu`}
+            title={at ? `${c.label} reçu le ${new Date(at).toLocaleString('fr-FR')}` : unreachable ? 'Pas d’accord WhatsApp enregistré pour ce numéro' : `${c.label} pas encore reçu`}
             className={
               at ? 'rounded-full bg-black px-2 py-0.5 text-[11px] font-semibold text-white dark:bg-white dark:text-black'
                 : unreachable ? 'rounded-full border border-dashed border-gray-200 px-2 py-0.5 text-[11px] text-gray-300 dark:border-gray-700 dark:text-gray-600'

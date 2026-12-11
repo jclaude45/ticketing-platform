@@ -130,8 +130,8 @@ export const racesApi = {
       await apiClient.get(`/events/${eventId}/race/runners`, { params: Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined && v !== '')) }),
     ),
   /** The confirmation to one runner again, one way */
-  notifyRunner: async (eventId: string, id: string, channel: RunnerChannel) =>
-    unwrap<{ sent: boolean; message?: string }>(await apiClient.post(`/events/${eventId}/race/runners/${id}/notify`, { channel })),
+  notifyRunner: async (eventId: string, id: string, channel: RunnerChannel, consent?: boolean) =>
+    unwrap<{ sent: boolean; message?: string }>(await apiClient.post(`/events/${eventId}/race/runners/${id}/notify`, { channel, ...(consent && { consent }) })),
   /** The confirmation to the runners who did not get it, one way or each way they miss */
   notifyMissing: async (eventId: string, channel: RunnerChannel | 'all', raceId?: string) =>
     unwrap<{ queued: Partial<Record<RunnerChannel, number>> }>(await apiClient.post(`/events/${eventId}/race/runners/notify-missing`, { channel, ...(raceId && { raceId }) })),
