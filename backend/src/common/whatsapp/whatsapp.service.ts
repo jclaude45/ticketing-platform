@@ -16,6 +16,8 @@ const PENDING_MAX_AGE_MS = 7 * 24 * 3600_000;
 
 /** Meta's « template missing in this language or not approved » */
 const TEMPLATE_NOT_READY = 132001;
+/** Kapso balance too low for Meta's fee (402), too many sends (429) or Kapso down (5xx): kept, tried again */
+const RETRY_LATER = 'retry-later' as const;
 
 /**
  * Tickets and bibs on WhatsApp, through Kapso (official WhatsApp Business API). Off until
@@ -123,8 +125,8 @@ export class WhatsappService {
       return false;
     }
     const sent = await this.post(phone, name, params, buttonParam);
-    if (sent === TEMPLATE_NOT_READY) {
-      this.statuses = null;
+    if (sent === TEMPLATE_NOT_READY || sent === RETRY_LATER) {
+      if (sent === TEMPLATE_NOT_READY) this.statuses = null;
       await this.hold(phone, name, params, buttonParam, participantId);
       return false;
     }
@@ -138,6 +140,12 @@ export class WhatsappService {
   }
 
   private async hold(phone: string, template: string, params: string[], button?: string, participantId?: string) {
+    // Held once: a resend while it waits (« Renvoyer la confirmation ») must not queue a copy
+    const already = await this.prisma.whatsappPending.findFirst({
+      where: { template, OR: [{ phone, params: { equals: params } }, ...(participantId ? [{ participantId }] : [])] },
+      select: { id: true },
+    }).catch(() => null);
+    if (already) return;
     await this.prisma.whatsappPending.create({ data: { phone, template, params, button: button ?? null, participantId: participantId ?? null } })
       .then(() => this.logger.log(`WhatsApp ${template} held until Meta approves it`))
       .catch((err) => this.logger.warn(`WhatsApp ${template} not held: ${err.message}`));
@@ -146,24 +154,52 @@ export class WhatsappService {
   /** Sends the messages held for templates Meta approved since; drops those over 7 days old */
   @Cron('*/10 * * * *')
   async sendHeld() {
-    if (!this.enabled) return;
+    if (!this.enabled || this.sending) return;
+    this.sending = true;
+    try {
+      await this.sendHeldRound();
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  /** One round at a time: a long one must not meet the next and send the same messages twice */
+  private sending = false;
+
+  private async sendHeldRound() {
     await this.prisma.whatsappPending.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - PENDING_MAX_AGE_MS) } } });
     const held = await this.prisma.whatsappPending.findMany({ orderBy: { createdAt: 'asc' }, take: 200 });
     if (!held.length) return;
     const statuses = await this.templateStatuses(true);
     if (!statuses) return;
+    // A runner's bib goes once: copies held twice, or a bib they got meanwhile, are dropped
+    const done = new Set<string>();
+    const ids = [...new Set(held.map((m) => m.participantId).filter((id): id is string => !!id))];
+    const runners: { id: string; confirmWhatsappAt: Date | null }[] = ids.length
+      ? await this.prisma.participant.findMany({ where: { id: { in: ids } }, select: { id: true, confirmWhatsappAt: true } }).catch(() => [])
+      : [];
+    const got = new Map(runners.map((p) => [p.id, p.confirmWhatsappAt] as const));
     for (const m of held) {
       if (statuses.get(m.template) !== 'APPROVED') continue;
+      const keys = [`${m.template}|${m.phone}|${JSON.stringify(m.params)}`, ...(m.participantId ? [`${m.template}|${m.participantId}`] : [])];
+      const receivedAt = m.participantId ? got.get(m.participantId) : null;
+      if (keys.some((k) => done.has(k)) || (receivedAt && receivedAt >= m.createdAt)) {
+        await this.prisma.whatsappPending.delete({ where: { id: m.id } }).catch(() => undefined);
+        continue;
+      }
+      keys.forEach((k) => done.add(k));
       // Gone since (opted out): dropped
       const result = (await this.optedIn(m.phone)) ? await this.post(m.phone, m.template, m.params as string[], m.button ?? undefined) : false;
       if (result === TEMPLATE_NOT_READY) continue;
+      // Balance out or Kapso saturated: the rest waits for the next round
+      if (result === RETRY_LATER) break;
       if (result === true) await this.received(m.participantId);
       await this.prisma.whatsappPending.delete({ where: { id: m.id } }).catch(() => undefined);
     }
   }
 
   /** The call to Kapso: true once taken, TEMPLATE_NOT_READY, or false for any other failure */
-  private async post(phone: string, templateName: string, params: string[], buttonParam?: string): Promise<true | false | typeof TEMPLATE_NOT_READY> {
+  private async post(phone: string, templateName: string, params: string[], buttonParam?: string): Promise<true | false | typeof TEMPLATE_NOT_READY | typeof RETRY_LATER> {
     const clean = (v: string) => {
       // Meta refuses new lines, tabs and runs of spaces in parameters
       const t = (v || '—').replace(/[\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
@@ -195,7 +231,7 @@ export class WhatsappService {
         const err = json?.error;
         if (Number(err?.code) === TEMPLATE_NOT_READY) return TEMPLATE_NOT_READY;
         this.logger.warn(`WhatsApp ${templateName} not sent (${res.status}): ${typeof err === 'string' ? err : err?.message ?? ''}`.trim());
-        return false;
+        return res.status === 402 || res.status === 429 || res.status >= 500 ? RETRY_LATER : false;
       }
       this.logger.log(`WhatsApp ${templateName} sent (${json?.messages?.[0]?.id ?? 'no id'})`);
       return true;

@@ -59,7 +59,11 @@ export function RunnerFields({ value, onChange, tshirtSizes, questions, rules }:
         )}
       </div>
       <div><label className={label}>Club</label><input value={v.club ?? ''} onChange={e => onChange({ club: e.target.value })} maxLength={80} placeholder="Facultatif" className={field} /></div>
-      <div><label className={label}>E-mail *</label><input type="email" value={v.email} onChange={e => onChange({ email: e.target.value })} required maxLength={120} autoComplete="email" className={field} /></div>
+      <div>
+        <label className={label}>E-mail</label>
+        <input type="email" value={v.email} onChange={e => onChange({ email: e.target.value })} maxLength={120} autoComplete="email" placeholder="Facultatif" className={field} />
+        <p className="mt-1 text-xs text-gray-500">Pas d&apos;e-mail ? Laissez vide : le dossard arrive par SMS sur son téléphone.</p>
+      </div>
       <div><label className={label}>Téléphone *</label><input type="tel" value={v.phone} onChange={e => onChange({ phone: e.target.value })} required placeholder="081…, ou +33… hors RDC" className={field} /></div>
       <div><label className={label}>Contact d&apos;urgence *</label><input value={v.emergencyName} onChange={e => onChange({ emergencyName: e.target.value })} required maxLength={100} placeholder="Nom" className={field} /></div>
       <div><label className={label}>Son téléphone *</label><input type="tel" value={v.emergencyPhone} onChange={e => onChange({ emergencyPhone: e.target.value })} required className={field} /></div>

@@ -301,6 +301,7 @@ class S {
   );
   String missing(String label) => _l('« $label » est à remplir', 'Tondisa « $label »');
   String get invalidEmail => _l('Adresse e-mail invalide', 'E-mail ezali malamu te');
+  String get emailOptional => _l('Pas d’e-mail ? Le dossard arrive par SMS', 'Ozali na e-mail te ? Dossard ekoya na SMS');
   String get rulesRequired =>
       _l('Accepte le règlement pour t’inscrire', 'Ndima mibeko mpo na komikomisa');
   String get registerFree => _l('Valider l’inscription', 'Ndima bokomisi');

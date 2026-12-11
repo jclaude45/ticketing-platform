@@ -137,7 +137,7 @@ export class RegistrationsService {
     if (free > maxFree) {
       throw new BadRequestException(`${maxFree} inscription${maxFree > 1 ? 's' : ''} gratuite${maxFree > 1 ? 's' : ''} au plus par commande`);
     }
-    await Promise.all([...new Set(lines.map((l) => l.runner.email))].map((e) => assertMailDomain(e)));
+    await Promise.all([...new Set(lines.map((l) => l.runner.email).filter(Boolean))].map((e) => assertMailDomain(e)));
     await this.assertMailboxes(lines.map((l) => l.runner.email));
 
     // A waiting-list invitation: the first runner of its race takes the place held for it

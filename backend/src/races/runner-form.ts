@@ -15,7 +15,7 @@ export interface RunnerInput {
   birthDate: string;
   sex: string;
   nationality: string;
-  email: string;
+  email?: string;
   phone: string;
   emergencyName: string;
   emergencyPhone: string;
@@ -98,8 +98,11 @@ export function cleanRunner(
   const nationality = String(input.nationality ?? '').trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(nationality)) throw new BadRequestException(`${who} : nationalité invalide (code pays à 2 lettres)`);
 
+  // Optional: most runners registered on the ground have none, and made-up ones bounce
   const email = String(input.email ?? '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 120) throw new BadRequestException(`${who} : adresse e-mail invalide`);
+  if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 120)) {
+    throw new BadRequestException(`${who} : adresse e-mail invalide (laissez le champ vide si le coureur n’en a pas)`);
+  }
   const phone = storedPhone(input.phone);
   if (!phone) throw new BadRequestException(`${who} : numéro de téléphone invalide (avec l'indicatif du pays s'il n'est pas congolais)`);
   const emergencyPhone = storedPhone(input.emergencyPhone);
