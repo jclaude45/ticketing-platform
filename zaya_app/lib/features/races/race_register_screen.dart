@@ -383,7 +383,10 @@ class _RaceRegisterScreenState extends ConsumerState<RaceRegisterScreen> {
               keyboard: TextInputType.emailAddress,
               autofill: const [AutofillHints.email],
               maxLength: 120,
-              validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v?.trim() ?? '') ? null : s.invalidEmail,
+              required: false,
+              hint: s.emailOptional,
+              // Optional: most runners have none, the bib also comes by SMS
+              validator: (v) => (v?.trim() ?? '').isEmpty || RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v!.trim()) ? null : s.invalidEmail,
             ),
             text(s.runnerPhone, r.phone, (v) => r.phone = v, keyboard: TextInputType.phone, hint: '081…, +33…', maxLength: 20),
             text(s.emergencyName, r.emergencyName, (v) => r.emergencyName = v, hint: s.emergencyHint),

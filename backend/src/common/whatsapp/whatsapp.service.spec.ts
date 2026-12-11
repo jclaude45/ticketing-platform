@@ -7,9 +7,12 @@ describe('WhatsappService', () => {
     whatsappPending: {
       create: jest.fn(async ({ data }) => { pending.push({ id: `p${pending.length}`, createdAt: new Date(), ...data }); }),
       findMany: jest.fn(async () => [...pending]),
+      findFirst: jest.fn(async ({ where }) => pending.find((p) => p.template === where.template && where.OR.some((o: any) =>
+        o.participantId ? p.participantId === o.participantId : p.phone === o.phone && JSON.stringify(p.params) === JSON.stringify(o.params.equals))) ?? null),
       delete: jest.fn(async ({ where }) => { pending.splice(pending.findIndex((p) => p.id === where.id), 1); }),
       deleteMany: jest.fn(async () => ({ count: 0 })),
     },
+    participant: { findMany: jest.fn(async () => []), update: jest.fn(async () => ({})) },
     whatsappContact: {
       findUnique: jest.fn(async ({ where }) => contacts.get(where.phone) ?? null),
       upsert: jest.fn(async ({ where, create, update }) => {
@@ -106,6 +109,48 @@ describe('WhatsappService', () => {
       fetchMock.mockResolvedValueOnce(templates('PENDING'));
       await wa.sendHeld();
       expect(pending).toHaveLength(1);
+    });
+
+    it('keeps the held messages when the Kapso balance does not cover Meta\'s fee (402), and stops the round', async () => {
+      const wa = new WhatsappService(withWaba, prisma);
+      await wa.optIn('0812345678', 'race');
+      await wa.optIn('0899999999', 'race');
+      fetchMock.mockReset().mockResolvedValueOnce(templates('PENDING'));
+      await wa.sendBib('0812345678', { name: 'G', event: 'E', race: 'R', bib: 1, start: 'S' });
+      await wa.sendBib('0899999999', { name: 'H', event: 'E', race: 'R', bib: 2, start: 'S' });
+      expect(pending).toHaveLength(2);
+      fetchMock.mockResolvedValueOnce(templates('APPROVED'))
+        .mockResolvedValueOnce({ ok: false, status: 402, json: async () => ({ error: 'Your Kapso balance doesn\'t cover Meta\'s fee' }) });
+      await wa.sendHeld();
+      expect(pending).toHaveLength(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3); // the second one waits for the next round
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({ messages: [{ id: 'wamid.3' }] }) });
+      fetchMock.mockResolvedValueOnce(templates('APPROVED'));
+      await wa.sendHeld();
+      expect(pending).toHaveLength(0);
+    });
+
+    it('holds a runner\'s bib once, even when « Renvoyer la confirmation » is clicked while it waits', async () => {
+      const wa = new WhatsappService(withWaba, prisma);
+      await wa.optIn('0812345678', 'race');
+      fetchMock.mockReset().mockResolvedValueOnce(templates('PENDING'));
+      const bib = { name: 'G', event: 'E', race: 'R', bib: 1, start: 'S' };
+      await wa.sendBib('0812345678', bib, 'runner-1');
+      await wa.sendBib('0812345678', bib, 'runner-1');
+      await wa.sendBib('0812345678', bib);
+      expect(pending).toHaveLength(1);
+    });
+
+    it('sends copies held before the fix only once', async () => {
+      const wa = new WhatsappService(withWaba, prisma);
+      await wa.optIn('0812345678', 'race');
+      const row = { phone: '243812345678', template: 'zaya_dossard_v1', params: ['G', 'E', 'R', '1', 'S'], createdAt: new Date() };
+      pending.push({ id: 'a', ...row, participantId: null }, { id: 'b', ...row, participantId: 'runner-1' }, { id: 'c', ...row, participantId: 'runner-1' });
+      fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ messages: [{ id: 'wamid.4' }] }) });
+      fetchMock.mockResolvedValueOnce(templates('APPROVED'));
+      await wa.sendHeld();
+      expect(fetchMock).toHaveBeenCalledTimes(2); // the statuses, then one message
+      expect(pending).toHaveLength(0);
     });
   });
 });

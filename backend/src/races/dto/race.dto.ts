@@ -133,7 +133,7 @@ export class RunnerDto {
   @ApiProperty({ example: '1994-05-21' }) @IsString() @MaxLength(10) birthDate: string;
   @ApiProperty({ enum: ['F', 'M'] }) @IsString() @MaxLength(1) sex: string;
   @ApiProperty({ example: 'CD', description: 'ISO 3166 code' }) @IsString() @MaxLength(2) nationality: string;
-  @ApiProperty() @IsString() @MaxLength(120) email: string;
+  @ApiPropertyOptional({ description: 'Empty when the runner has none: the bib goes by SMS and WhatsApp' }) @IsOptional() @IsString() @MaxLength(120) email?: string;
   @ApiProperty({ example: '0891234567' }) @IsString() @MaxLength(30) phone: string;
   @ApiProperty() @IsString() @MaxLength(100) emergencyName: string;
   @ApiProperty() @IsString() @MaxLength(30) emergencyPhone: string;
