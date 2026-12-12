@@ -1,4 +1,4 @@
-import { Global, Injectable, Logger, Module } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -18,6 +18,14 @@ const PENDING_MAX_AGE_MS = 7 * 24 * 3600_000;
 const TEMPLATE_NOT_READY = 132001;
 /** Kapso balance too low for Meta's fee (402), too many sends (429) or Kapso down (5xx): kept, tried again */
 const RETRY_LATER = 'retry-later' as const;
+
+/** Meta's « spam rate limit »: too many people blocked or reported the number lately */
+export const SPAM_LIMIT = 131048;
+/** After it, nothing goes for a day: each more block lowers the number's rating */
+const SPAM_PAUSE_MS = 24 * 3600_000;
+/** Held messages sent per 10-minute round: no burst once a pause or a template wait ends */
+const HELD_PER_ROUND = 60;
+const STATUS_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
 
 /**
  * Tickets and bibs on WhatsApp, through Kapso (official WhatsApp Business API). Off until
@@ -118,13 +126,18 @@ export class WhatsappService {
     const phone = WhatsappService.phoneKey(rawPhone);
     if (!phone || !(await this.optedIn(phone).catch(() => false))) return false;
     const name = WHATSAPP_TEMPLATES[key].name;
+    // Meta's spam limit hit lately: kept, and sent once the pause is over
+    if (await this.pausedUntil()) {
+      await this.hold(phone, name, params, buttonParam, participantId);
+      return false;
+    }
     // Not approved by Meta yet: kept, and sent by the 10-minute job once it is
     const status = (await this.templateStatuses())?.get(name);
     if (status && status !== 'APPROVED') {
       await this.hold(phone, name, params, buttonParam, participantId);
       return false;
     }
-    const sent = await this.post(phone, name, params, buttonParam);
+    const sent = await this.post(phone, name, params, buttonParam, participantId);
     if (sent === TEMPLATE_NOT_READY || sent === RETRY_LATER) {
       if (sent === TEMPLATE_NOT_READY) this.statuses = null;
       await this.hold(phone, name, params, buttonParam, participantId);
@@ -139,6 +152,45 @@ export class WhatsappService {
     if (participantId) await this.prisma.participant.update({ where: { id: participantId }, data: { confirmWhatsappAt: new Date() } }).catch(() => undefined);
   }
 
+  /** When the sends start again after Meta's spam limit, or null when they are not paused */
+  async pausedUntil(): Promise<Date | null> {
+    const last = await this.prisma.whatsappMessage.findFirst({
+      where: { errorCode: SPAM_LIMIT, updatedAt: { gt: new Date(Date.now() - SPAM_PAUSE_MS) } },
+      orderBy: { updatedAt: 'desc' },
+      select: { updatedAt: true },
+    }).catch(() => null);
+    return last ? new Date(last.updatedAt.getTime() + SPAM_PAUSE_MS) : null;
+  }
+
+  /**
+   * A report from Meta on a message Kapso took (Kapso's webhook): delivered, read, or failed.
+   * A failure undoes the runner's « reçu » date; the spam limit pauses the sends for a day
+   * and keeps the message, to go once the pause is over.
+   */
+  async statusReport(r: { id: string; status: string; errorCode?: number | null; errorTitle?: string | null }) {
+    const m = await this.prisma.whatsappMessage.findUnique({ where: { id: r.id } }).catch(() => null);
+    if (!m) return;
+    if (r.status !== 'failed') {
+      // Reports can come out of order: never back from read to delivered, nor from failed
+      if (m.status === 'failed' || (STATUS_RANK[r.status] ?? 0) <= (STATUS_RANK[m.status] ?? 0)) return;
+      await this.prisma.whatsappMessage.update({ where: { id: m.id }, data: { status: r.status } });
+      return;
+    }
+    if (m.status === 'failed') return;
+    await this.prisma.whatsappMessage.update({
+      where: { id: m.id },
+      data: { status: 'failed', errorCode: r.errorCode ?? null, errorTitle: r.errorTitle?.slice(0, 200) ?? null },
+    });
+    this.logger.warn(`WhatsApp ${m.template} failed after the send (${r.errorCode ?? '?'} ${r.errorTitle ?? ''})`.trim());
+    if (m.participantId) {
+      await this.prisma.participant.updateMany({ where: { id: m.participantId, confirmWhatsappAt: { not: null } }, data: { confirmWhatsappAt: null } }).catch(() => undefined);
+    }
+    if (r.errorCode === SPAM_LIMIT) {
+      this.logger.warn('WhatsApp : limite anti-spam de Meta atteinte, envois en pause 24 h');
+      await this.hold(m.phone, m.template, m.params as string[], m.button ?? undefined, m.participantId ?? undefined);
+    }
+  }
+
   private async hold(phone: string, template: string, params: string[], button?: string, participantId?: string) {
     // Held once: a resend while it waits (« Renvoyer la confirmation ») must not queue a copy
     const already = await this.prisma.whatsappPending.findFirst({
@@ -147,14 +199,14 @@ export class WhatsappService {
     }).catch(() => null);
     if (already) return;
     await this.prisma.whatsappPending.create({ data: { phone, template, params, button: button ?? null, participantId: participantId ?? null } })
-      .then(() => this.logger.log(`WhatsApp ${template} held until Meta approves it`))
+      .then(() => this.logger.log(`WhatsApp ${template} held, sent later`))
       .catch((err) => this.logger.warn(`WhatsApp ${template} not held: ${err.message}`));
   }
 
   /** Sends the messages held for templates Meta approved since; drops those over 7 days old */
   @Cron('*/10 * * * *')
   async sendHeld() {
-    if (!this.enabled || this.sending) return;
+    if (!this.enabled || this.sending || (await this.pausedUntil())) return;
     this.sending = true;
     try {
       await this.sendHeldRound();
@@ -168,7 +220,7 @@ export class WhatsappService {
 
   private async sendHeldRound() {
     await this.prisma.whatsappPending.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - PENDING_MAX_AGE_MS) } } });
-    const held = await this.prisma.whatsappPending.findMany({ orderBy: { createdAt: 'asc' }, take: 200 });
+    const held = await this.prisma.whatsappPending.findMany({ orderBy: { createdAt: 'asc' }, take: HELD_PER_ROUND });
     if (!held.length) return;
     const statuses = await this.templateStatuses(true);
     if (!statuses) return;
@@ -189,7 +241,7 @@ export class WhatsappService {
       }
       keys.forEach((k) => done.add(k));
       // Gone since (opted out): dropped
-      const result = (await this.optedIn(m.phone)) ? await this.post(m.phone, m.template, m.params as string[], m.button ?? undefined) : false;
+      const result = (await this.optedIn(m.phone)) ? await this.post(m.phone, m.template, m.params as string[], m.button ?? undefined, m.participantId ?? undefined) : false;
       if (result === TEMPLATE_NOT_READY) continue;
       // Balance out or Kapso saturated: the rest waits for the next round
       if (result === RETRY_LATER) break;
@@ -199,7 +251,7 @@ export class WhatsappService {
   }
 
   /** The call to Kapso: true once taken, TEMPLATE_NOT_READY, or false for any other failure */
-  private async post(phone: string, templateName: string, params: string[], buttonParam?: string): Promise<true | false | typeof TEMPLATE_NOT_READY | typeof RETRY_LATER> {
+  private async post(phone: string, templateName: string, params: string[], buttonParam?: string, participantId?: string): Promise<true | false | typeof TEMPLATE_NOT_READY | typeof RETRY_LATER> {
     const clean = (v: string) => {
       // Meta refuses new lines, tabs and runs of spaces in parameters
       const t = (v || '—').replace(/[\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
@@ -230,10 +282,25 @@ export class WhatsappService {
       if (!res.ok) {
         const err = json?.error;
         if (Number(err?.code) === TEMPLATE_NOT_READY) return TEMPLATE_NOT_READY;
+        // The spam limit told at once (not by a later report): same pause
+        if (Number(err?.code) === SPAM_LIMIT) {
+          this.logger.warn('WhatsApp : limite anti-spam de Meta atteinte, envois en pause 24 h');
+          await this.prisma.whatsappMessage.create({
+            data: { id: `refused-${Date.now()}`, phone, template: templateName, params, status: 'failed', errorCode: SPAM_LIMIT, errorTitle: 'Spam rate limit hit' },
+          }).catch(() => undefined);
+          return RETRY_LATER;
+        }
         this.logger.warn(`WhatsApp ${templateName} not sent (${res.status}): ${typeof err === 'string' ? err : err?.message ?? ''}`.trim());
         return res.status === 402 || res.status === 429 || res.status >= 500 ? RETRY_LATER : false;
       }
-      this.logger.log(`WhatsApp ${templateName} sent (${json?.messages?.[0]?.id ?? 'no id'})`);
+      const id: string | undefined = json?.messages?.[0]?.id;
+      this.logger.log(`WhatsApp ${templateName} sent (${id ?? 'no id'})`);
+      // Kept to match Meta's later reports on it (Kapso's webhook)
+      if (id) {
+        await this.prisma.whatsappMessage.create({
+          data: { id, phone, template: templateName, params, button: buttonParam ?? null, participantId: participantId ?? null },
+        }).catch((err) => this.logger.warn(`WhatsApp message ${id} not recorded: ${err.message}`));
+      }
       return true;
     } catch (err) {
       this.logger.warn(`WhatsApp ${templateName} not sent: ${(err as Error).message}`);
@@ -241,7 +308,3 @@ export class WhatsappService {
     }
   }
 }
-
-@Global()
-@Module({ providers: [WhatsappService], exports: [WhatsappService] })
-export class WhatsappModule {}
