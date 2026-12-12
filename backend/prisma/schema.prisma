@@ -1456,3 +1456,25 @@ model WhatsappPending {
 
   @@index([createdAt])
 }
+
+/// A WhatsApp message Kapso took: Meta's reports (delivered, read, failed) come back on it
+/// through Kapso's webhook. A failure Meta reports after the send undoes the runner's
+/// « reçu » date; Meta's spam limit (131048) pauses every send for a day.
+model WhatsappMessage {
+  /// Meta's message id (wamid), as Kapso answers the send
+  id            String   @id
+  phone         String
+  template      String
+  params        Json
+  button        String?
+  participantId String?
+  /// sent, delivered, read or failed
+  status        String   @default("sent")
+  errorCode     Int?
+  errorTitle    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([participantId])
+  @@index([errorCode, updatedAt])
+}

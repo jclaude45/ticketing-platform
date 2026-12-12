@@ -7,7 +7,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { EmailVerifierModule } from './common/email/email-verifier.service';
 import { SmsModule } from './common/sms/sms.service';
-import { WhatsappModule } from './common/whatsapp/whatsapp.service';
+import { WhatsappModule } from './common/whatsapp/whatsapp.module';
 
 import configuration from './config/configuration';
 import { validationSchema } from './config/validation.schema';

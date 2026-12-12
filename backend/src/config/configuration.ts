@@ -70,6 +70,8 @@ export default () => ({
     phoneNumberId: process.env.KAPSO_PHONE_NUMBER_ID || '',
     businessAccountId: process.env.KAPSO_BUSINESS_ACCOUNT_ID || '',
     baseUrl: process.env.KAPSO_BASE_URL || 'https://api.kapso.ai/meta/whatsapp/v24.0',
+    /** Signs Kapso's webhook (Meta's reports on each message): without it, the reports are refused */
+    webhookSecret: process.env.KAPSO_WEBHOOK_SECRET || '',
   },
   twilio: {
     accountSid: process.env.TWILIO_ACCOUNT_SID || '',

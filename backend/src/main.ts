@@ -72,7 +72,13 @@ async function bootstrap() {
 
   // Allow larger JSON bodies for base64 image uploads (cover images)
   // Images are compressed client-side before upload — 10MB is a safe ceiling
-  app.use(require('express').json({ limit: '10mb' }));
+  // Webhooks signed over their exact bytes (Kapso) keep them
+  app.use(require('express').json({
+    limit: '10mb',
+    verify: (req: any, _res: any, buf: Buffer) => {
+      if (req.originalUrl?.startsWith('/api/v1/webhooks/')) req.rawBody = buf;
+    },
+  }));
   app.use(require('express').urlencoded({ limit: '10mb', extended: true }));
 
   app.setGlobalPrefix('api/v1');

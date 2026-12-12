@@ -3,6 +3,7 @@ import { WhatsappService } from './whatsapp.service';
 describe('WhatsappService', () => {
   const contacts = new Map<string, { optedInAt: Date | null; optedOutAt: Date | null }>();
   const pending: any[] = [];
+  const messages = new Map<string, any>();
   const prisma: any = {
     whatsappPending: {
       create: jest.fn(async ({ data }) => { pending.push({ id: `p${pending.length}`, createdAt: new Date(), ...data }); }),
@@ -12,7 +13,13 @@ describe('WhatsappService', () => {
       delete: jest.fn(async ({ where }) => { pending.splice(pending.findIndex((p) => p.id === where.id), 1); }),
       deleteMany: jest.fn(async () => ({ count: 0 })),
     },
-    participant: { findMany: jest.fn(async () => []), update: jest.fn(async () => ({})) },
+    participant: { findMany: jest.fn(async () => []), update: jest.fn(async () => ({})), updateMany: jest.fn(async () => ({ count: 1 })) },
+    whatsappMessage: {
+      create: jest.fn(async ({ data }) => { messages.set(data.id, { status: 'sent', errorCode: null, button: null, participantId: null, updatedAt: new Date(), ...data }); }),
+      findUnique: jest.fn(async ({ where }) => messages.get(where.id) ?? null),
+      update: jest.fn(async ({ where, data }) => { messages.set(where.id, { ...messages.get(where.id), ...data, updatedAt: new Date() }); }),
+      findFirst: jest.fn(async ({ where }) => [...messages.values()].find((m) => m.errorCode === where.errorCode && m.updatedAt > where.updatedAt.gt) ?? null),
+    },
     whatsappContact: {
       findUnique: jest.fn(async ({ where }) => contacts.get(where.phone) ?? null),
       upsert: jest.fn(async ({ where, create, update }) => {
@@ -29,6 +36,7 @@ describe('WhatsappService', () => {
   beforeEach(() => {
     contacts.clear();
     pending.length = 0;
+    messages.clear();
     fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ messages: [{ id: 'wamid.1' }] }) });
     global.fetch = fetchMock as any;
   });
@@ -153,5 +161,47 @@ describe('WhatsappService', () => {
       expect(pending).toHaveLength(0);
     });
   });
-});
 
+  describe('Meta reports (Kapso webhook)', () => {
+    const bib = { name: 'Grâce', event: 'Marathon', race: '10 km', bib: 8004, start: 'dimanche' };
+
+    it('records the message, then a later failure undoes the runner\'s « reçu »', async () => {
+      await service.optIn('0812345678', 'race');
+      expect(await service.sendBib('0812345678', bib, 'runner-1')).toBe(true);
+      expect(messages.get('wamid.1')).toMatchObject({ phone: '243812345678', template: 'zaya_dossard_v1', participantId: 'runner-1' });
+      await service.statusReport({ id: 'wamid.1', status: 'delivered' });
+      expect(messages.get('wamid.1').status).toBe('delivered');
+      await service.statusReport({ id: 'wamid.1', status: 'sent' });
+      expect(messages.get('wamid.1').status).toBe('delivered');
+      await service.statusReport({ id: 'wamid.1', status: 'failed', errorCode: 131026, errorTitle: 'Message undeliverable' });
+      expect(messages.get('wamid.1')).toMatchObject({ status: 'failed', errorCode: 131026 });
+      expect(prisma.participant.updateMany).toHaveBeenCalledWith({ where: { id: 'runner-1', confirmWhatsappAt: { not: null } }, data: { confirmWhatsappAt: null } });
+      expect(await service.pausedUntil()).toBeNull();
+      expect(pending).toHaveLength(0);
+    });
+
+    it('the spam limit pauses every send for a day and keeps the message', async () => {
+      await service.optIn('0812345678', 'race');
+      await service.sendBib('0812345678', bib, 'runner-1');
+      await service.statusReport({ id: 'wamid.1', status: 'failed', errorCode: 131048, errorTitle: 'Spam rate limit hit' });
+      const until = await service.pausedUntil();
+      expect(until!.getTime()).toBeGreaterThan(Date.now() + 23 * 3600_000);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({ phone: '243812345678', participantId: 'runner-1' });
+      fetchMock.mockClear();
+      await service.optIn('0899999999', 'race');
+      expect(await service.sendBib('0899999999', bib, 'runner-2')).toBe(false);
+      await service.sendHeld();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(pending).toHaveLength(2);
+    });
+
+    it('a spam limit told at once by Kapso pauses too', async () => {
+      await service.optIn('0812345678', 'race');
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: { code: 131048, message: 'Spam rate limit hit' } }) });
+      expect(await service.sendBib('0812345678', bib, 'runner-1')).toBe(false);
+      expect(await service.pausedUntil()).not.toBeNull();
+      expect(pending).toHaveLength(1);
+    });
+  });
+});
