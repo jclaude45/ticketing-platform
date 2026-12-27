@@ -104,6 +104,8 @@ services:
       KAPSO_PHONE_NUMBER_ID: ${KAPSO_PHONE_NUMBER_ID:-}
       KAPSO_BUSINESS_ACCOUNT_ID: ${KAPSO_BUSINESS_ACCOUNT_ID:-}
       KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
+      # Lieux de la ville dans l'app et sur le site (lot N1) : éteint tant que l'équipe n'a pas validé
+      PLACES_ENABLED: ${PLACES_ENABLED:-false}
       # The buyers' app is in the stores: « Billets uniquement dans l'app » can be turned on
       ZAYA_APP_AVAILABLE: ${ZAYA_APP_AVAILABLE:-}
       # Receives the « Parle-nous » messages and quote requests of zaya.live

@@ -939,3 +939,88 @@ export const publicApi = {
 };
 
 export default apiClient;
+
+// --- Places and events moderation (Super Admin) ---
+export interface AdminPlace {
+  id: string;
+  name: string;
+  category: string;
+  categoryLabel: string;
+  commune: string | null;
+  address: string | null;
+  phone: string | null;
+  latitude: number;
+  longitude: number;
+  status: 'ACTIVE' | 'HIDDEN' | 'CLOSED';
+  partner: boolean;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+  lockedFields: string[];
+  updatedAt: string;
+  sources: string[];
+}
+export interface AdminPlaceList {
+  data: AdminPlace[];
+  meta: { total: number; page: number; limit: number; totalPages: number };
+  counts: Partial<Record<AdminPlace['status'], number>>;
+  categories: { key: string; label: string }[];
+  communes: string[];
+}
+export interface ImportRunRow {
+  id: string;
+  sources: string[];
+  version: string;
+  status: 'PENDING' | 'PUBLISHED' | 'ROLLED_BACK' | 'FAILED';
+  records: number;
+  added: number;
+  updated: number;
+  hidden: number;
+  visibleBefore: number;
+  visibleAfter: number;
+  report: { leftOut?: Record<string, number>; errors?: string[] } | null;
+  createdAt: string;
+  decidedAt: string | null;
+  canPublish: boolean;
+  canRollback: boolean;
+}
+export interface CategoryRow {
+  source: string;
+  sourceCategory: string;
+  places: number;
+  zayaCategory: string | null;
+  custom: boolean;
+}
+export interface AdminEventRow {
+  id: string;
+  name: string;
+  venue: string;
+  city: string;
+  type: string;
+  status: string;
+  startDate: string;
+  endDate: string;
+  bannerUrl: string | null;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+  organizer: { firstName: string; lastName: string; email: string };
+}
+
+export const moderationApi = {
+  places: async (params: { search?: string; status?: string; category?: string; commune?: string; page?: number }) =>
+    data<AdminPlaceList>(await apiClient.get('/admin/places', { params })),
+  hidePlace: async (id: string, reason: string) => data<unknown>(await apiClient.post(`/admin/places/${id}/hide`, { reason })),
+  showPlace: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/${id}/show`)),
+  updatePlace: async (id: string, body: Partial<Pick<AdminPlace, 'name' | 'category' | 'commune' | 'address' | 'phone' | 'latitude' | 'longitude'>>) =>
+    data<AdminPlace>(await apiClient.patch(`/admin/places/${id}`, body)),
+  imports: async () => data<ImportRunRow[]>(await apiClient.get('/admin/places/imports')),
+  publishImport: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/imports/${id}/publish`)),
+  rollbackImport: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/imports/${id}/rollback`)),
+  categories: async () => data<{ categories: { key: string; label: string }[]; rows: CategoryRow[] }>(await apiClient.get('/admin/places/categories')),
+  setCategory: async (body: { source: string; sourceCategory: string; zayaCategory: string | null }) =>
+    data<{ changed: number; hidden: number }>(await apiClient.put('/admin/places/categories', body)),
+  events: async (params: { search?: string; hidden?: boolean; page?: number }) =>
+    data<{ data: AdminEventRow[]; meta: { total: number; page: number; limit: number; totalPages: number } }>(
+      await apiClient.get('/admin/events', { params: { ...params, hidden: params.hidden ? 'true' : undefined } })),
+  hideEvent: async (id: string, reason: string) => data<unknown>(await apiClient.post(`/admin/events/${id}/hide`, { reason })),
+  showEvent: async (id: string) => data<unknown>(await apiClient.post(`/admin/events/${id}/show`)),
+};

@@ -330,11 +330,11 @@ export class RacesService {
   async getPublic(eventId: string, at = new Date()) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, type: true, status: true, endDate: true, showAfterEnd: true, currency: true, feePayer: true },
+      select: { id: true, type: true, status: true, endDate: true, showAfterEnd: true, currency: true, feePayer: true, hiddenAt: true },
     });
     const ended = !!event && event.endDate < at;
     const visible = !!event && (event.status === 'PUBLISHED' || (ended && event.status === 'COMPLETED'))
-      && (!ended || event.showAfterEnd) && event.type === EventType.RACE;
+      && (!ended || event.showAfterEnd) && event.type === EventType.RACE && !event.hiddenAt;
     if (!visible) throw new NotFoundException('Cette course n\'est pas disponible');
 
     const [settings, races] = await Promise.all([
@@ -398,7 +398,7 @@ export class RacesService {
     });
     if (!event) throw new NotFoundException('Cette course n\'est pas disponible');
     const upcoming = await this.prisma.event.findMany({
-      where: { type: EventType.RACE, status: 'PUBLISHED', endDate: { gt: at }, id: { not: eventId } },
+      where: { type: EventType.RACE, status: 'PUBLISHED', hiddenAt: null, endDate: { gt: at }, id: { not: eventId } },
       select: {
         id: true, name: true, startDate: true, timeZone: true, city: true, bannerUrl: true, currency: true, feePayer: true, organizerId: true,
         races: { select: { distanceKm: true, startAt: true, priceTiers: true }, orderBy: { distanceKm: 'desc' } },
@@ -431,7 +431,7 @@ export class RacesService {
   /** The « Courses » section: upcoming published races, filtered, by date, with the filters' choices */
   async search(f: RaceSearch, at = new Date()) {
     const upcoming = await this.prisma.event.findMany({
-      where: { type: EventType.RACE, status: 'PUBLISHED', endDate: { gt: at } },
+      where: { type: EventType.RACE, status: 'PUBLISHED', hiddenAt: null, endDate: { gt: at } },
       select: {
         id: true, name: true, startDate: true, timeZone: true, city: true, venue: true, bannerUrl: true, currency: true, feePayer: true,
         races: { select: { name: true, distanceKm: true, surface: true, startAt: true, availableCount: true, priceTiers: true }, orderBy: { distanceKm: 'desc' } },

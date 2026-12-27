@@ -94,9 +94,9 @@ export class RegistrationsService {
     }
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true },
+      select: { id: true, name: true, type: true, status: true, timeZone: true, currency: true, feePayer: true, hiddenAt: true },
     });
-    if (!event || event.type !== EventType.RACE || event.status !== 'PUBLISHED') {
+    if (!event || event.type !== EventType.RACE || event.status !== 'PUBLISHED' || event.hiddenAt) {
       throw new NotFoundException('Cette course n\'est pas ouverte aux inscriptions');
     }
     const [settings, races] = await Promise.all([

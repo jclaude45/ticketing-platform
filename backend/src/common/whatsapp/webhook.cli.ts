@@ -1,7 +1,7 @@
 /**
  * Asks Kapso to report Meta's answer on each WhatsApp message (sent, delivered, read, failed)
  * to ZAYA's webhook (once). Needs KAPSO_API_KEY, KAPSO_PHONE_NUMBER_ID and KAPSO_WEBHOOK_SECRET
- * in the environment; the URL is https://zaya.live/api/v1/webhooks/kapso unless given.
+ * in the environment; the URL is https://app.zaya.live/api/v1/webhooks/kapso unless given.
  *
  *   docker exec ticketing_backend node dist/common/whatsapp/webhook.cli.js            lists the webhooks
  *   docker exec ticketing_backend node dist/common/whatsapp/webhook.cli.js --create   adds ZAYA's
@@ -9,7 +9,7 @@
 const apiKey = process.env.KAPSO_API_KEY;
 const phoneNumberId = process.env.KAPSO_PHONE_NUMBER_ID;
 const secret = process.env.KAPSO_WEBHOOK_SECRET;
-const url = process.argv.find((a) => a.startsWith('https://')) ?? 'https://zaya.live/api/v1/webhooks/kapso';
+const url = process.argv.find((a) => a.startsWith('https://')) ?? 'https://app.zaya.live/api/v1/webhooks/kapso';
 const EVENTS = ['whatsapp.message.sent', 'whatsapp.message.delivered', 'whatsapp.message.read', 'whatsapp.message.failed'];
 
 async function main() {

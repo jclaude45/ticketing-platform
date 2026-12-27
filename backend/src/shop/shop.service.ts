@@ -319,9 +319,9 @@ export class ShopService {
   async publicCatalog(eventId: string) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { status: true, merchDeliveryFee: true, merchPickupInfo: true, feePayer: true },
+      select: { status: true, merchDeliveryFee: true, merchPickupInfo: true, feePayer: true, hiddenAt: true },
     });
-    if (!event || event.status !== 'PUBLISHED') throw new NotFoundException('Événement introuvable');
+    if (!event || event.status !== 'PUBLISHED' || event.hiddenAt) throw new NotFoundException('Événement introuvable');
     await this.expireStaleOrders(eventId);
     const products = await this.prisma.product.findMany({
       where: { eventId, isActive: true },

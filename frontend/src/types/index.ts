@@ -85,6 +85,9 @@ export interface Event {
   createdAt: string;
   updatedAt: string;
   // Computed aliases used by some UI components
+  /** Taken off the public site and the app by the ZAYA team (moderation) */
+  hiddenAt?: string | null;
+  hiddenReason?: string | null;
   _count?: { tickets: number; ticketTemplates: number };
 }
 

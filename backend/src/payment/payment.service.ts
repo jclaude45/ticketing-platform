@@ -61,9 +61,9 @@ export class PaymentService {
   async initiatePayment(eventId: string, dto: InitiatePaymentDto, ip?: string, opts: { payerPhone?: string; source?: string } = {}) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, name: true, organizerId: true, status: true, startDate: true, endDate: true, timeZone: true, city: true, venue: true, feePayer: true },
+      select: { id: true, name: true, organizerId: true, status: true, startDate: true, endDate: true, timeZone: true, city: true, venue: true, feePayer: true, hiddenAt: true },
     });
-    if (!event) throw new NotFoundException('Événement introuvable');
+    if (!event || event.hiddenAt) throw new NotFoundException('Événement introuvable');
     if (event.status !== 'PUBLISHED') throw new BadRequestException('Cet événement n\'accepte plus d\'inscriptions');
 
     const ticketItems = dto.items ?? [];

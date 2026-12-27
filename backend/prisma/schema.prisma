@@ -286,6 +286,11 @@ model Event {
   /// « Billets uniquement dans l'app »: bought tickets show a QR that changes every 30 seconds
   /// in the ZAYA app (screenshots are refused) and the order e-mail carries no QR
   appOnlyTickets     Boolean                @default(false)
+  /// Taken off the public site and the app by the ZAYA team (moderation), without deleting it:
+  /// the organizer still sees it; bought tickets stay valid; « Réafficher » brings it back
+  hiddenAt           DateTime?
+  hiddenReason       String?
+  hiddenById         String?
   payouts            Payout[]
   guestForm          GuestForm?
   guestResponses     GuestResponse[]
@@ -1439,20 +1444,19 @@ model WhatsappContact {
   updatedAt  DateTime  @updatedAt
 }
 
-
 /// A WhatsApp message held until Meta approves its template (or a send Meta refused for
 /// that reason): sent by the 10-minute job once approved, dropped after 7 days
 model WhatsappPending {
-  id        String   @id @default(uuid())
-  phone     String
-  template  String
+  id            String   @id @default(uuid())
+  phone         String
+  template      String
   /// Body parameters, in order
-  params    Json
+  params        Json
   /// The URL button's parameter, if any
-  button    String?
+  button        String?
   /// The runner it is about (a bib message): marked received once sent
   participantId String?
-  createdAt DateTime @default(now())
+  createdAt     DateTime @default(now())
 
   @@index([createdAt])
 }
@@ -1477,4 +1481,124 @@ model WhatsappMessage {
 
   @@index([participantId])
   @@index([errorCode, updatedAt])
+}
+
+enum PlaceStatus {
+  ACTIVE
+  /// Not shown in the app nor on the site: by the team, by reports, or absent from two imports
+  HIDDEN
+  /// Closed for good
+  CLOSED
+}
+
+/// Any place of the city where people go out (bar, lounge, hall, church, stadium...), whether
+/// or not it sells on ZAYA. Built from open data (Overture, Foursquare OS Places) by
+/// places.cli; the team can hide it or correct it by hand. Of Google, only googlePlaceId is
+/// ever stored (licence: a test checks it).
+model Place {
+  id            String      @id @default(uuid())
+  name          String
+  /// Lower case, no accents nor punctuation: search and duplicates
+  nameNorm      String
+  /// ZAYA category key (bar, lounge, restaurant, cafe, hotel, hall, worship, sport, culture, outdoor)
+  category      String
+  latitude      Float
+  longitude     Float
+  address       String?
+  /// Kinshasa commune (Gombe, Kalamu...), from the source or the nearest commune centre
+  commune       String?
+  city          String      @default("Kinshasa")
+  country       String      @default("CD")
+  /// +243...
+  phone         String?
+  website       String?
+  /// { facebook, instagram, ... } links
+  socials       Json?
+  status        PlaceStatus @default(ACTIVE)
+  partner       Boolean     @default(false)
+  googlePlaceId String?
+  /// Fields corrected by the team (or later the manager): imports never overwrite them
+  lockedFields  String[]    @default([])
+  hiddenAt      DateTime?
+  hiddenReason  String?
+  /// Who hid it; empty when an import or reports did
+  hiddenById    String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  sources PlaceSource[]
+
+  @@index([status, latitude, longitude])
+  @@index([status, category])
+  @@index([nameNorm])
+}
+
+/// One source's record of a place (Overture, Foursquare...), kept for the licence's sake with
+/// its raw values: a place merged from two sources has two.
+model PlaceSource {
+  id              String    @id @default(uuid())
+  placeId         String
+  /// overture, fsq_os
+  source          String
+  sourceId        String
+  /// CDLA-Permissive-2.0, Apache-2.0...
+  license         String
+  /// The source's own category, turned into the ZAYA one by CategoryMapping
+  sourceCategory  String?
+  /// When the source last updated the record
+  sourceUpdatedAt DateTime?
+  raw             Json
+  /// Imports in a row that included this source but not this record (hidden at 2)
+  missedImports   Int       @default(0)
+  lastImportId    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  place Place @relation(fields: [placeId], references: [id], onDelete: Cascade)
+
+  @@unique([source, sourceId])
+  @@index([placeId])
+  @@index([source, sourceCategory])
+}
+
+/// A source's category turned into a ZAYA one, editable in the back-office; empty zayaCategory
+/// = not a place to go out (left out). Without a row, the default table in the code applies.
+model CategoryMapping {
+  id             String   @id @default(uuid())
+  source         String
+  sourceCategory String
+  zayaCategory   String?
+  updatedById    String?
+  updatedAt      DateTime @updatedAt
+
+  @@unique([source, sourceCategory])
+}
+
+/// One import of places (places.cli): what it adds, updates and hides. When the number of
+/// visible places moves by more than the threshold (or on the first import), it waits for the
+/// team's « Publier »; « Annuler » brings back the places visible before it.
+model ImportRun {
+  id            String    @id @default(uuid())
+  /// overture+fsq_os...
+  sources       String[]
+  version       String
+  /// { south, west, north, east }
+  area          Json
+  /// PENDING (to validate), PUBLISHED, ROLLED_BACK, FAILED
+  status        String    @default("PENDING")
+  records       Int       @default(0)
+  added         Int       @default(0)
+  updated       Int       @default(0)
+  hidden        Int       @default(0)
+  visibleBefore Int       @default(0)
+  visibleAfter  Int       @default(0)
+  /// Records left out, by reason, and errors
+  report        Json?
+  /// What to apply while PENDING; what was done once PUBLISHED (for the rollback)
+  plan          Json?
+  createdAt     DateTime  @default(now())
+  decidedAt     DateTime?
+  decidedById   String?
+
+  @@index([createdAt])
 }

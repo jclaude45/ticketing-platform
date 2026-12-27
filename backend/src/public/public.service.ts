@@ -94,8 +94,8 @@ export class PublicService {
     // keeps on the site (marked as ended), most recent first
     const now = new Date();
     const where: any = past
-      ? { status: { in: ['PUBLISHED', 'COMPLETED'] }, endDate: { lt: now }, showAfterEnd: true, AND: [] }
-      : { status: 'PUBLISHED', endDate: { gte: now }, AND: [] };
+      ? { status: { in: ['PUBLISHED', 'COMPLETED'] }, hiddenAt: null, endDate: { lt: now }, showAfterEnd: true, AND: [] }
+      : { status: 'PUBLISHED', hiddenAt: null, endDate: { gte: now }, AND: [] };
 
     if (search) {
       where.AND.push({
@@ -141,7 +141,7 @@ export class PublicService {
    */
   async getHighlights() {
     const now = new Date();
-    const upcoming = { status: 'PUBLISHED' as const, endDate: { gte: now } };
+    const upcoming = { status: 'PUBLISHED' as const, hiddenAt: null, endDate: { gte: now } };
     const take = 8;
 
     const [sold, viewed, thisWeek] = await Promise.all([
@@ -191,7 +191,7 @@ export class PublicService {
         id: true, name: true, description: true, performers: true,
         venue: true, address: true, city: true, country: true, type: true,
         startDate: true, endDate: true, timeZone: true,
-        bannerUrl: true, totalCapacity: true, status: true, feePayer: true, showAfterEnd: true, appOnlyTickets: true,
+        bannerUrl: true, totalCapacity: true, status: true, feePayer: true, showAfterEnd: true, appOnlyTickets: true, hiddenAt: true,
         organizer: { select: { firstName: true, lastName: true, avatar: true } },
         ticketTemplates: {
           where: { capacityPool: false },
@@ -212,11 +212,12 @@ export class PublicService {
     // Once over, the page stays (sales closed) unless the organizer took the event off the site
     const ended = event.endDate.getTime() < Date.now();
     const visible = event.status === 'PUBLISHED' || (ended && event.status === 'COMPLETED');
-    if (!visible || (ended && !event.showAfterEnd)) {
+    // Taken off by the ZAYA team (moderation): as if it did not exist
+    if (!visible || (ended && !event.showAfterEnd) || event.hiddenAt) {
       throw new NotFoundException('Cet événement n\'est pas disponible');
     }
 
-    const { showAfterEnd: _, ...rest } = event;
+    const { showAfterEnd: _, hiddenAt: __, ...rest } = event;
     return this.formatEvent(rest);
   }
 
@@ -262,11 +263,11 @@ export class PublicService {
       select: {
         id: true, name: true, organizerId: true, status: true,
         startDate: true, endDate: true, timeZone: true, city: true, venue: true,
-        address: true, description: true, bannerUrl: true, appOnlyTickets: true,
+        address: true, description: true, bannerUrl: true, appOnlyTickets: true, hiddenAt: true,
         organizer: { select: { firstName: true, lastName: true, email: true } },
       },
     });
-    if (!event) throw new NotFoundException('Événement introuvable');
+    if (!event || event.hiddenAt) throw new NotFoundException('Événement introuvable');
     if (event.status !== 'PUBLISHED') throw new BadRequestException('Cet événement n\'accepte plus d\'inscriptions');
     if (event.endDate.getTime() < Date.now()) throw new BadRequestException('Cet événement est terminé');
     const holderPhone = normalizeDrcPhone(dto.holderPhone);
@@ -376,7 +377,7 @@ export class PublicService {
 
   async getCities() {
     const rows = await this.prisma.event.findMany({
-      where: { status: 'PUBLISHED', endDate: { gte: new Date() } },
+      where: { status: 'PUBLISHED', hiddenAt: null, endDate: { gte: new Date() } },
       select: { city: true },
       distinct: ['city'],
       orderBy: { city: 'asc' },

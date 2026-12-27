@@ -192,6 +192,16 @@ export default function EventDetailPage() {
     <div className="space-y-6">
       {hero(actions)}
 
+      {/* Taken off by the ZAYA team: the organizer knows why */}
+      {event.hiddenAt && (
+        <div className="flex items-start gap-3 border-l-4 border-red-500 bg-red-50 px-4 py-3 text-sm text-black dark:bg-red-900/20 dark:text-white">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-red-600" />
+          <p>
+            L’équipe ZAYA a retiré cet événement du site et de l’app{event.hiddenReason ? ` (motif : ${event.hiddenReason})` : ''}. La vente est fermée ; les billets déjà achetés restent valables. Écrivez-nous depuis la page Contact pour en parler.
+          </p>
+        </div>
+      )}
+
       {/* Draft: what is missing before publishing */}
       {event.status === 'DRAFT' && (
         <div className="flex items-start gap-3 border-l-4 border-[#FFDD00] bg-[#FFDD00]/15 px-4 py-3 text-sm text-black dark:text-white">

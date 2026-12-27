@@ -286,9 +286,9 @@ export class RunnerRequestsService {
   async joinWaitlist(customer: Customer, raceId: string) {
     const race = await this.prisma.race.findUnique({
       where: { id: raceId },
-      include: { priceTiers: true, event: { select: { type: true, status: true } } },
+      include: { priceTiers: true, event: { select: { type: true, status: true, hiddenAt: true } } },
     });
-    if (!race || race.event.type !== EventType.RACE || race.event.status !== 'PUBLISHED') throw new NotFoundException('Épreuve introuvable');
+    if (!race || race.event.type !== EventType.RACE || race.event.status !== 'PUBLISHED' || race.event.hiddenAt) throw new NotFoundException('Épreuve introuvable');
     const now = new Date();
     if (race.startAt <= now || !activeTier(race.priceTiers.map((t) => ({ ...t, amount: Number(t.amount) })), now)) {
       throw new BadRequestException('Les inscriptions à cette épreuve ne sont pas ouvertes');

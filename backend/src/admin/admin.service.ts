@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Role } from '@prisma/client';
 
@@ -166,5 +166,61 @@ export class AdminService {
       data: { isActive },
       select: { id: true, email: true, isActive: true },
     });
+  }
+
+  // ─── Events: moderation ─────────────────────────────────────────────────────
+
+  /** Published (and hidden) events, the most recent first; `hidden` lists only the hidden ones */
+  async getEvents(search?: string, hidden = false, page = 1) {
+    const limit = 50;
+    const where: any = hidden ? { hiddenAt: { not: null } } : { status: { in: ['PUBLISHED', 'COMPLETED'] } };
+    if (search?.trim()) {
+      where.OR = [
+        { name: { contains: search.trim(), mode: 'insensitive' } },
+        { venue: { contains: search.trim(), mode: 'insensitive' } },
+        { organizer: { email: { contains: search.trim(), mode: 'insensitive' } } },
+      ];
+    }
+    const [rows, total] = await Promise.all([
+      this.prisma.event.findMany({
+        where,
+        orderBy: { startDate: 'desc' },
+        skip: (Math.max(1, page) - 1) * limit,
+        take: limit,
+        select: {
+          id: true, name: true, venue: true, city: true, type: true, status: true, startDate: true, endDate: true, bannerUrl: true,
+          hiddenAt: true, hiddenReason: true,
+          organizer: { select: { firstName: true, lastName: true, email: true } },
+        },
+      }),
+      this.prisma.event.count({ where }),
+    ]);
+    return { data: rows, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  }
+
+  /**
+   * Takes an event off the public site and the app at once (lists, page, purchases); the
+   * organizer still sees it and tickets already bought stay valid. Logged with its reason.
+   */
+  async hideEvent(id: string, reason: string, userId: string) {
+    if (!reason?.trim()) throw new BadRequestException('Le motif est obligatoire');
+    const event = await this.prisma.event.findUnique({ where: { id }, select: { hiddenAt: true } });
+    if (!event) throw new NotFoundException('Événement introuvable');
+    const hiddenAt = new Date();
+    await this.prisma.event.update({ where: { id }, data: { hiddenAt, hiddenReason: reason.trim().slice(0, 300), hiddenById: userId } });
+    await this.prisma.auditLog.create({
+      data: { userId, action: 'event.hide', entity: 'event', entityId: id, newValues: { reason: reason.trim() } },
+    });
+    return { id, hiddenAt };
+  }
+
+  async showEvent(id: string, userId: string) {
+    const event = await this.prisma.event.findUnique({ where: { id }, select: { hiddenReason: true } });
+    if (!event) throw new NotFoundException('Événement introuvable');
+    await this.prisma.event.update({ where: { id }, data: { hiddenAt: null, hiddenReason: null, hiddenById: null } });
+    await this.prisma.auditLog.create({
+      data: { userId, action: 'event.show', entity: 'event', entityId: id, oldValues: { reason: event.hiddenReason } },
+    });
+    return { id, hiddenAt: null };
   }
 }
