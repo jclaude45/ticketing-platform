@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import {
   BarChart3, Calendar, ChevronLeft, ChevronRight,
   History, LayoutDashboard, LogOut, Settings,
-  Shield, Users, Zap, CreditCard, ShieldCheck, LayoutGrid, BadgeCheck, UserCog, Wallet } from 'lucide-react';
+  Shield, Users, Zap, CreditCard, ShieldCheck, LayoutGrid, BadgeCheck, UserCog, Wallet, MapPin, EyeOff } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useAuthStore } from '@/store/auth.store';
 import { useUIStore } from '@/store/ui.store';
@@ -69,6 +69,8 @@ const baseNavSections: { title: string; items: NavItem[]; roles?: string[]; owne
       { label: 'Vue d\'ensemble', href: '/dashboard/admin', icon: LayoutGrid, exact: true },
       { label: 'Abonnements', href: '/dashboard/admin/subscriptions', icon: CreditCard },
       { label: 'Versements', href: '/dashboard/admin/payouts', icon: Wallet },
+      { label: 'Lieux', href: '/dashboard/admin/lieux', icon: MapPin },
+      { label: 'Événements publiés', href: '/dashboard/admin/evenements', icon: EyeOff },
     ],
   },
   {
