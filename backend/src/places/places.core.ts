@@ -82,8 +82,9 @@ export function similarity(a: string, b: string): number {
  * so that a typo (« ntemva ») still finds « Chez Ntemba ».
  */
 export function searchScore(query: string, name: string): number {
-  const q = normalizeName(query);
-  const n = normalizeName(name);
+  // Searches are short: a long text would only make the comparisons slow
+  const q = normalizeName(query.slice(0, 80));
+  const n = normalizeName(name.slice(0, 200));
   if (!q || !n) return 0;
   if (n.includes(q)) return 1;
   const words = n.split(' ');
