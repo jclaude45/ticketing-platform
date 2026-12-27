@@ -246,7 +246,7 @@ else
 
   # Migrations change the schema: they run with the owner account, the app's own one cannot
   $COMPOSE exec -T -e DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}" \
-    backend npx prisma migrate deploy \
+    backend node node_modules/prisma/build/index.js migrate deploy \
     && log_success "Migrations appliquées" \
     || log_error "Échec des migrations. Vérifier : $COMPOSE logs backend"
 fi
@@ -269,7 +269,7 @@ if [ "$DEK_STATUS" = "-1" ]; then
   log_warn "Vérification DEK ignorée (backend pas encore prêt)"
 elif [ "$DEK_STATUS" -gt 0 ]; then
   log_warn "${DEK_STATUS} KeyPair(s) en format v1 (sel statique) — migration recommandée"
-  log_warn "Lance : OLD_DEK=<ancien_dek> NEW_DEK=<nouveau_dek> npm run security:rotate-dek"
+  log_warn "Lance : OLD_DEK=<ancien_dek> NEW_DEK=<nouveau_dek> node dist/scripts/rotate-dek.js"
 else
   log_success "Toutes les clés privées sont au format v2 (sel aléatoire par enregistrement)"
 fi
@@ -280,7 +280,7 @@ fi
 if [ "$FIRST_RUN" = true ]; then
   log_section "8. Seed initial de la base de données"
 
-  if $COMPOSE exec -T backend npx prisma db seed 2>/dev/null; then
+  if $COMPOSE exec -T backend node node_modules/prisma/build/index.js db seed 2>/dev/null; then
     log_success "Base de données initialisée avec les données de départ"
   else
     log_warn "Seed ignoré (peut-être déjà fait ou aucun seedeur configuré)"
@@ -381,7 +381,7 @@ if [ "$FIRST_RUN" = true ]; then
   echo "  1. Uptime Kuma : ouvrir http://<IP_VPS>:3001 → créer compte admin" | tee -a "$LOG_FILE"
   echo "     Ajouter monitors : https://${DOMAIN}/api/v1/health et https://${DOMAIN}" | tee -a "$LOG_FILE"
   echo "  2. Migration DEK si des clés v1 existent :" | tee -a "$LOG_FILE"
-  echo "     OLD_DEK=<ancien> NEW_DEK=\$(openssl rand -hex 32) npm run security:rotate-dek" | tee -a "$LOG_FILE"
+  echo "     OLD_DEK=<ancien> NEW_DEK=\$(openssl rand -hex 32) node dist/scripts/rotate-dek.js" | tee -a "$LOG_FILE"
   echo "  3. Fermer le port 3001 (Uptime Kuma) depuis le panel VPS après la config" | tee -a "$LOG_FILE"
   echo "" | tee -a "$LOG_FILE"
 fi
