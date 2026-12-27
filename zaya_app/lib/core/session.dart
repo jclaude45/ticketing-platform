@@ -95,7 +95,9 @@ class SignedIn extends SessionState {
 }
 
 /// Result of a right code: the account, and whether a name is still to be asked
-typedef VerifyResult = ({Customer customer, bool needsName});
+/// `returning`: the number already had a ZAYA account; `signedOutOn`: the phones (ios,
+/// android) where it was signed in, now signed out
+typedef VerifyResult = ({Customer customer, bool needsName, bool returning, List<String> signedOutOn});
 
 final sessionProvider = NotifierProvider<SessionController, SessionState>(
   SessionController.new,
@@ -164,7 +166,14 @@ class SessionController extends Notifier<SessionState> {
         r['refreshToken'] as String,
       );
       final customer = await _apply(r['customer'] as Map<String, dynamic>);
-      return (customer: customer, needsName: r['isNew'] == true);
+      return (
+        customer: customer,
+        needsName: r['isNew'] == true,
+        returning: r['returning'] == true,
+        signedOutOn: ((r['endedSessions'] as List?) ?? const [])
+            .map((e) => (e as Map)['platform'] as String? ?? 'android')
+            .toList(),
+      );
     } catch (e) {
       throw ApiException.from(e);
     }

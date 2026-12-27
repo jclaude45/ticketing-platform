@@ -23,10 +23,16 @@ const memoryRedis = () => {
 const memoryPrisma = () => {
   const customers: any[] = [];
   const sessions: any[] = [];
+  const tickets: any[] = [];
   let n = 0;
   return {
     customers,
     sessions,
+    tickets,
+    ticket: {
+      findFirst: async ({ where }: any) =>
+        tickets.filter((t) => t.holderPhone === where.holderPhone && t.holderName).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
+    },
     customer: {
       findUnique: async ({ where }: any) => customers.find((c) => c.phone === where.phone) ?? null,
       create: async ({ data }: any) => {
@@ -37,6 +43,7 @@ const memoryPrisma = () => {
       update: async ({ where, data }: any) => Object.assign(customers.find((c) => c.id === where.id), data),
     },
     customerSession: {
+      findMany: async ({ where }: any) => sessions.filter((x) => x.customerId === where.customerId && x.expiresAt > where.expiresAt.gt),
       deleteMany: async ({ where }: any) => {
         for (let i = sessions.length - 1; i >= 0; i--) {
           if ((where.customerId && sessions[i].customerId === where.customerId) || (where.id && sessions[i].id === where.id)) sessions.splice(i, 1);
@@ -118,10 +125,37 @@ describe('CustomerAuthService', () => {
     const second = await auth.verifyCode('0812345678', sentCode());
 
     expect(second.isNew).toBe(true); // still no name
+    expect(second.returning).toBe(true);
+    expect(second.endedSessions).toHaveLength(1);
     expect(prisma.customers).toHaveLength(1);
     expect(await auth.authenticate(first.accessToken)).toBeNull();
     await expect(auth.refresh(first.refreshToken)).rejects.toThrow('reconnectez-vous');
     expect(await auth.authenticate(second.accessToken)).not.toBeNull();
+  });
+
+  it('takes the name of the latest ticket bought with the number, and skips the name step', async () => {
+    prisma.tickets.push(
+      { holderPhone: '243812345678', holderName: 'Ancien Nom', createdAt: 1 },
+      { holderPhone: '243812345678', holderName: '  Grâce   Mbuyi Kalala ', createdAt: 2 },
+    );
+    await auth.requestCode('0812345678');
+    const res = await auth.verifyCode('0812345678', sentCode());
+    expect(res.isNew).toBe(false);
+    expect(res.returning).toBe(true);
+    expect(res.endedSessions).toEqual([]);
+    expect(res.customer).toMatchObject({ firstName: 'Grâce', lastName: 'Mbuyi Kalala' });
+  });
+
+  it('a known account with a name signs in at once, and says the other phone was signed out', async () => {
+    await auth.requestCode('0812345678');
+    const first = await auth.verifyCode('0812345678', sentCode(), { platform: 'ios' });
+    prisma.customers[0].firstName = 'Jean';
+    await redis.del('cust:otp:wait:243812345678');
+    await auth.requestCode('0812345678');
+    const second = await auth.verifyCode('0812345678', sentCode(), { platform: 'android' });
+    expect(first.returning).toBe(false);
+    expect(second.isNew).toBe(false);
+    expect(second.endedSessions.map((e) => e.platform)).toEqual(['ios']);
   });
 
   it('rotates the refresh token: the one used stops working', async () => {

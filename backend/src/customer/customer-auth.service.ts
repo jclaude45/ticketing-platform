@@ -77,7 +77,13 @@ export class CustomerAuthService {
     return { phone: `+${phone}`, expiresIn: CODE_TTL, resendIn: RESEND_AFTER };
   }
 
-  /** Checks the code and opens a session on this phone; `isNew` asks the app for a name */
+  /**
+   * Checks the code and opens a session on this phone. `isNew` asks the app for a name; a known
+   * number without one takes the name written on its latest ticket instead. `returning` and
+   * `endedSessions` let the app say « ce numéro a déjà un compte » and on which phone it was
+   * signed in (that phone is signed out). Told only after the code: typing a number alone never
+   * reveals whether it has an account.
+   */
   async verifyCode(rawPhone: string, code: string, device: CustomerDevice = {}) {
     const phone = CustomerAuthService.phoneKey(rawPhone);
     await this.assertNotLocked(phone);
@@ -100,10 +106,18 @@ export class CustomerAuthService {
     await this.redis.del(`cust:otp:fail:${phone}`);
 
     const existing = await this.prisma.customer.findUnique({ where: { phone } });
+    // No name yet: the one on the latest ticket bought with this number, if any
+    const name = existing?.firstName ? null : await this.nameFromTickets(phone);
     const customer = existing
-      ? await this.prisma.customer.update({ where: { id: existing.id }, data: { lastLoginAt: new Date() } })
-      : await this.prisma.customer.create({ data: { phone, lastLoginAt: new Date() } });
+      ? await this.prisma.customer.update({ where: { id: existing.id }, data: { lastLoginAt: new Date(), ...(name ?? {}) } })
+      : await this.prisma.customer.create({ data: { phone, lastLoginAt: new Date(), ...(name ?? {}) } });
     // One phone at a time: the previous one stops showing the tickets' QR
+    const ended = existing
+      ? await this.prisma.customerSession.findMany({
+          where: { customerId: customer.id, expiresAt: { gt: new Date() } },
+          select: { platform: true, lastUsedAt: true },
+        })
+      : [];
     await this.prisma.customerSession.deleteMany({ where: { customerId: customer.id } });
     const session = await this.prisma.customerSession.create({
       data: {
@@ -114,7 +128,25 @@ export class CustomerAuthService {
         expiresAt: new Date(),
       },
     });
-    return { ...(await this.rotate(session.id, customer.id)), isNew: !existing || !existing.firstName, customer };
+    return {
+      ...(await this.rotate(session.id, customer.id)),
+      isNew: !customer.firstName,
+      returning: !!existing || !!name,
+      endedSessions: ended.map((e) => ({ platform: e.platform, lastUsedAt: e.lastUsedAt })),
+      customer,
+    };
+  }
+
+  /** « Grâce Mbuyi » on the latest ticket of this number → first and last name */
+  private async nameFromTickets(phone: string): Promise<{ firstName: string; lastName: string | null } | null> {
+    const ticket = await this.prisma.ticket.findFirst({
+      where: { holderPhone: phone, holderName: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: { holderName: true },
+    });
+    const parts = (ticket?.holderName ?? '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return null;
+    return { firstName: parts[0].slice(0, 60), lastName: parts.slice(1).join(' ').slice(0, 60) || null };
   }
 
   /** New tokens for the session of a refresh token; the token used stops working */
