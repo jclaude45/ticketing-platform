@@ -492,6 +492,9 @@ class S {
     'Bisika emonisami euti na ba données ya polele, ekokisami mpe etalami na ekipe ya ZAYA. Ba licence na yango esengi kotanga yango :',
   );
   String get placesSection => _l('Lieux', 'Bisika');
+  String get mapView => _l('Carte', 'Karte');
+  String get listView => _l('Liste', 'Liste');
+  String get tabPlaces => _l('Lieux', 'Bisika');
   String get eventsSection => _l('Événements', 'Bafeti');
   String sharePlaceText(String name, String url) => _l('$name, à Kinshasa : $url', '$name, na Kinshasa : $url');
 

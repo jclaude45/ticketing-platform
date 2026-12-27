@@ -57,8 +57,13 @@ void main() {
     expect(find.textContaining('Ntemba'), findsWidgets);
 
     final nav = t.state<NavigatorState>(find.byType(Navigator).first);
-    nav.push(MaterialPageRoute(builder: (_) => const PlacesScreen()));
-    await shot(t, '03_lieux', 5000);
+    // The « Lieux » tab opens on the map; « Liste » shows the square cards
+    await tapFinder(t, find.text('Lieux').last, 6000);
+    await shot(t, '03a_carte', 2000);
+    // Without a Google Maps key in the build, the tab shows the list directly
+    if (find.text('Liste').evaluate().isNotEmpty) await tapFinder(t, find.text('Liste'), 4000);
+    await settle(t, 3000);
+    await shot(t, '03_lieux', 1500);
     expect(find.byType(PlaceTile), findsWidgets);
 
     await tapFinder(t, find.text('Lounge et boîte de nuit'), 3000);
@@ -72,8 +77,6 @@ void main() {
     await settle(t);
     await tapFinder(t, find.text('À moins de 500 m'), 3000);
     await shot(t, '06_lieux_500m');
-    nav.pop();
-    await settle(t);
 
     nav.push(MaterialPageRoute(builder: (_) => const SourcesScreen()));
     await shot(t, '07_sources');

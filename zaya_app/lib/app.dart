@@ -9,6 +9,8 @@ import 'core/theme.dart';
 import 'features/account/profile_screen.dart';
 import 'features/discover/home_screen.dart';
 import 'features/discover/search_screen.dart';
+import 'features/places/places_data.dart';
+import 'features/places/places_screen.dart';
 import 'features/wallet/wallet_screen.dart';
 import 'features/welcome/welcome_screens.dart';
 
@@ -100,20 +102,35 @@ class HomeShell extends ConsumerWidget {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.sessionEnded)));
       }
     });
+    // « Lieux » between « Recherche » and « Billets », once the places are open on the server
+    final placesOpen = ref.watch(placesMetaProvider).valueOrNull != null;
+    final tabs = <(int, Widget, IconData, IconData, String)>[
+      (HomeTab.home, const HomeScreen(), Icons.home_outlined, Icons.home_rounded, s.tabHome),
+      (HomeTab.search, const SearchScreen(), Icons.search_rounded, Icons.search_rounded, s.tabSearch),
+      if (placesOpen)
+        (
+          HomeTab.places,
+          tab == HomeTab.places || ref.watch(placesTabOpenedProvider) ? const PlacesScreen(asTab: true) : const SizedBox.shrink(),
+          Icons.place_outlined,
+          Icons.place_rounded,
+          s.tabPlaces,
+        ),
+      (HomeTab.tickets, const WalletScreen(), Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, s.tabTickets),
+      (HomeTab.profile, const ProfileScreen(), Icons.person_outline_rounded, Icons.person_rounded, s.tabProfile),
+    ];
+    final index = tabs.indexWhere((t) => t.$1 == tab).clamp(0, tabs.length - 1);
     return Scaffold(
       body: IndexedStack(
-        index: tab,
-        children: const [HomeScreen(), SearchScreen(), WalletScreen(), ProfileScreen()],
+        index: index,
+        children: [for (final t in tabs) t.$2],
       ),
       bottomNavigationBar: _TabBar(
-        index: tab,
-        onTap: (i) => ref.read(homeTabProvider.notifier).state = i,
-        items: [
-          (Icons.home_outlined, Icons.home_rounded, s.tabHome),
-          (Icons.search_rounded, Icons.search_rounded, s.tabSearch),
-          (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, s.tabTickets),
-          (Icons.person_outline_rounded, Icons.person_rounded, s.tabProfile),
-        ],
+        index: index,
+        onTap: (i) {
+          if (tabs[i].$1 == HomeTab.places) ref.read(placesTabOpenedProvider.notifier).state = true;
+          ref.read(homeTabProvider.notifier).state = tabs[i].$1;
+        },
+        items: [for (final t in tabs) (t.$3, t.$4, t.$5)],
       ),
     );
   }

@@ -1,1 +1,7 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
+// Google Maps key of the app (GOOGLE_MAPS_IOS_KEY=...), kept out of git
+#include? "Secrets.xcconfig"
+// Flutter's simulator engine is arm64 only
+EXCLUDED_ARCHS[sdk=iphonesimulator*]=x86_64
+ARCHS[sdk=iphonesimulator*]=arm64
