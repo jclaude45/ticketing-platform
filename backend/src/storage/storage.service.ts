@@ -60,7 +60,12 @@ export class StorageService {
   }
 
   private async saveToLocal(buffer: Buffer, fullKey: string, _contentType: string): Promise<UploadResult> {
-    const filePath = path.join(this.uploadsDir, fullKey);
+    // Only letters, digits, dots, dashes and slashes, and never out of the uploads folder
+    if (!/^[\w./-]+$/.test(fullKey) || fullKey.split('/').some((part) => part === '..' || part === '')) {
+      throw new BadRequestException('Nom de fichier invalide');
+    }
+    const filePath = path.resolve(this.uploadsDir, fullKey);
+    if (!filePath.startsWith(path.resolve(this.uploadsDir) + path.sep)) throw new BadRequestException('Nom de fichier invalide');
     await mkdir(path.dirname(filePath), { recursive: true });
     await writeFile(filePath, buffer);
     const url = `${this.appBaseUrl}/uploads/${fullKey}`;
