@@ -218,14 +218,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return [
       if (places.isNotEmpty) ...[
         SliverToBoxAdapter(child: ZSection(s.placesSection)),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          sliver: SliverList.separated(
-            itemCount: places.length > 5 ? 5 : places.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (_, i) => PlaceRow(place: places[i]),
-          ),
-        ),
+        placesGrid(places.take(6).toList()),
       ],
       SliverToBoxAdapter(child: ZSection(places.isNotEmpty ? s.eventsSection : s.results)),
       ...events.when(

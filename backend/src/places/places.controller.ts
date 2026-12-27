@@ -1,6 +1,8 @@
 import {
-  Body, Controller, Get, HttpCode, HttpStatus, NotFoundException, Param, Patch, Post, Put, Query, UseGuards,
+  BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Param, Patch, Post, Put, Query,
+  UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiExcludeController, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { PlacesService } from './places.service';
@@ -122,6 +124,19 @@ export class PlacesAdminController {
   @Patch(':id')
   update(@Param('id') id: string, @Body() body: Record<string, any>, @CurrentUser() user: any) {
     return this.places.update(id, body, user);
+  }
+
+  @Post(':id/photo')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  setPhoto(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() user: any) {
+    if (!file) throw new BadRequestException('Aucune image reçue');
+    return this.places.setPhoto(id, file, user);
+  }
+
+  @Delete(':id/photo')
+  removePhoto(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.places.removePhoto(id, user);
   }
 
   @Post(':id/hide')

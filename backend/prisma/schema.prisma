@@ -1517,6 +1517,8 @@ model Place {
   status        PlaceStatus @default(ACTIVE)
   partner       Boolean     @default(false)
   googlePlaceId String?
+  /// ZAYA's own photo of the place (sent by the team, later by the manager): never from Google
+  photoUrl      String?
   /// Fields corrected by the team (or later the manager): imports never overwrite them
   lockedFields  String[]    @default([])
   hiddenAt      DateTime?

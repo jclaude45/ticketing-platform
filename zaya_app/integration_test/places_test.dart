@@ -59,12 +59,12 @@ void main() {
     final nav = t.state<NavigatorState>(find.byType(Navigator).first);
     nav.push(MaterialPageRoute(builder: (_) => const PlacesScreen()));
     await shot(t, '03_lieux', 5000);
-    expect(find.byType(PlaceRow), findsWidgets);
+    expect(find.byType(PlaceTile), findsWidgets);
 
     await tapFinder(t, find.text('Lounge et boîte de nuit'), 3000);
     await shot(t, '04_lieux_lounges');
 
-    await tapFinder(t, find.byType(PlaceRow), 3000);
+    await tapFinder(t, find.byType(PlaceTile), 3000);
     await shot(t, '05_fiche');
     await tapFinder(t, find.byType(BackButton).last, 2000);
     // Back to the top of the list, where the filters are

@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Eye, EyeOff, Loader2, Pencil, Search, X } from 'lucide-react';
+import { Camera, ExternalLink, Eye, EyeOff, ImageOff, Loader2, MapPin, Pencil, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { moderationApi, type AdminPlace, type ImportRunRow } from '@/lib/api';
+import { moderationApi, resolveMediaUrl, type AdminPlace, type ImportRunRow } from '@/lib/api';
 import { HideDialog } from '@/components/admin/HideDialog';
 import { cn } from '@/lib/utils';
 
@@ -133,7 +133,8 @@ function PlacesTab() {
       ) : (
         <div className={cn('border-t border-gray-200 dark:border-gray-800', isFetching && 'opacity-60')}>
           {data.data.map(p => (
-            <div key={p.id} className="grid grid-cols-1 gap-3 border-b border-gray-200 py-4 sm:grid-cols-[minmax(0,1fr)_110px_230px] sm:items-center dark:border-gray-800">
+            <div key={p.id} className="grid grid-cols-[56px_minmax(0,1fr)] gap-3 border-b border-gray-200 py-4 sm:grid-cols-[56px_minmax(0,1fr)_110px_230px] sm:items-center dark:border-gray-800">
+              <PlaceThumb place={p} />
               <div className="min-w-0">
                 <p className="font-semibold text-black dark:text-white">
                   {p.name}
@@ -148,8 +149,8 @@ function PlacesTab() {
                   {p.status !== 'ACTIVE' && p.hiddenReason && <span className="text-gray-600 dark:text-gray-300"> · motif : {p.hiddenReason}</span>}
                 </p>
               </div>
-              <div><span className={cn('rounded-full px-3 py-1 text-xs font-semibold', STATUS[p.status].cls)}>{STATUS[p.status].label}</span></div>
-              <div className="flex flex-wrap gap-2 sm:justify-end">
+              <div className="col-start-2 sm:col-start-auto"><span className={cn('rounded-full px-3 py-1 text-xs font-semibold', STATUS[p.status].cls)}>{STATUS[p.status].label}</span></div>
+              <div className="col-start-2 flex flex-wrap gap-2 sm:col-start-auto sm:justify-end">
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`}
                   target="_blank"
@@ -204,6 +205,17 @@ function PlacesTab() {
   );
 }
 
+/** The place's photo, or a pin when it has none */
+function PlaceThumb({ place }: { place: AdminPlace }) {
+  const src = resolveMediaUrl(place.photoUrl);
+  return src ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt="" className="h-14 w-14 rounded-xl object-cover" />
+  ) : (
+    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-[#FFDD00]/20 text-gray-500"><MapPin className="h-5 w-5" /></div>
+  );
+}
+
 function EditPlace({ place, categories, communes, onClose, onSaved }: {
   place: AdminPlace;
   categories: { key: string; label: string }[];
@@ -223,6 +235,19 @@ function EditPlace({ place, categories, communes, onClose, onSaved }: {
     onSuccess: () => { toast.success('Lieu corrigé'); onSaved(); },
     onError: e => err(e, 'Correction impossible'),
   });
+  const qc = useQueryClient();
+  const [photoUrl, setPhotoUrl] = useState(place.photoUrl);
+  const photoSrc = resolveMediaUrl(photoUrl);
+  const photo = useMutation({
+    mutationFn: (f: File) => moderationApi.setPlacePhoto(place.id, f),
+    onSuccess: r => { setPhotoUrl(r.photoUrl); toast.success('Photo enregistrée'); qc.invalidateQueries({ queryKey: ['admin-places'] }); },
+    onError: e => err(e, 'Envoi de la photo impossible'),
+  });
+  const removePhoto = useMutation({
+    mutationFn: () => moderationApi.removePlacePhoto(place.id),
+    onSuccess: () => { setPhotoUrl(null); toast.success('Photo retirée'); qc.invalidateQueries({ queryKey: ['admin-places'] }); },
+    onError: e => err(e, 'Impossible de retirer la photo'),
+  });
   const input = 'w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-[15px] text-black focus:border-black focus:outline-none dark:border-gray-700 dark:bg-gray-800 dark:text-white';
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
   return (
@@ -237,6 +262,32 @@ function EditPlace({ place, categories, communes, onClose, onSaved }: {
         </button>
         <h3 className="pr-8 text-lg font-bold text-black dark:text-white">Corriger le lieu</h3>
         <p className="mt-1 text-sm text-gray-500">Les champs corrigés ne seront plus modifiés par les imports.</p>
+        <div className="mt-5 flex items-center gap-4">
+          {photoSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={photoSrc} alt="" className="h-24 w-24 rounded-2xl object-cover" />
+          ) : (
+            <div className="flex h-24 w-24 items-center justify-center rounded-2xl bg-[#FFDD00]/20 text-gray-500"><Camera className="h-6 w-6" /></div>
+          )}
+          <div className="space-y-2">
+            <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-gray-200 px-4 text-sm font-medium text-black hover:border-black dark:border-gray-700 dark:text-white">
+              {photo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+              {photoSrc ? 'Changer la photo' : 'Ajouter une photo'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={e => { const f = e.target.files?.[0]; if (f) photo.mutate(f); e.target.value = ''; }}
+              />
+            </label>
+            {photoSrc && (
+              <button type="button" onClick={() => removePhoto.mutate()} className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-red-600">
+                <ImageOff className="h-4 w-4" /> Retirer la photo
+              </button>
+            )}
+            <p className="text-xs text-gray-500">Une photo prise par l’équipe ou donnée par le lieu (pas de photo copiée de Google ou d’Internet).</p>
+          </div>
+        </div>
         <div className="mt-5 space-y-3">
           <label className="block text-sm font-medium text-black dark:text-white">Nom<input value={form.name} onChange={set('name')} className={cn(input, 'mt-1')} required /></label>
           <div className="grid grid-cols-2 gap-3">

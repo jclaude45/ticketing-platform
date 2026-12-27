@@ -22,6 +22,122 @@ IconData placeIcon(String category) => switch (category) {
   _ => Icons.place_rounded,
 };
 
+/// Two warm colours per category: the picture of a place that has no photo yet
+(Color, Color) placeColors(String category) => switch (category) {
+  'bar' => (const Color(0xFFFF8700), const Color(0xFFB45309)),
+  'lounge' => (const Color(0xFF7C3AED), const Color(0xFF2A1458)),
+  'restaurant' => (const Color(0xFFE0362C), const Color(0xFF8A1C14)),
+  'cafe' => (const Color(0xFFB7794A), const Color(0xFF5C3A1E)),
+  'hotel' => (const Color(0xFF2563EB), const Color(0xFF172554)),
+  'hall' => (const Color(0xFFDB2777), const Color(0xFF6B0F3A)),
+  'worship' => (const Color(0xFF0F766E), const Color(0xFF083B37)),
+  'sport' => (const Color(0xFF16A34A), const Color(0xFF0B4A22)),
+  'culture' => (const Color(0xFFCA8A04), const Color(0xFF5A3D02)),
+  'outdoor' => (const Color(0xFF65A30D), const Color(0xFF2D4A06)),
+  _ => (ZColors.orange, const Color(0xFF7A3E00)),
+};
+
+/// The square picture of a place: its photo, else its category's colours and icon
+class PlaceVisual extends StatelessWidget {
+  final PlaceCard place;
+  final BorderRadius radius;
+  final double iconSize;
+  const PlaceVisual({super.key, required this.place, this.radius = const BorderRadius.all(Radius.circular(12)), this.iconSize = 44});
+
+  @override
+  Widget build(BuildContext context) {
+    if (place.photoUrl != null && place.photoUrl!.isNotEmpty) {
+      return EventPoster(url: place.photoUrl, radius: radius);
+    }
+    final (a, b) = placeColors(place.category);
+    return ClipRRect(
+      borderRadius: radius,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [a, b]),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -iconSize * 0.35,
+              bottom: -iconSize * 0.35,
+              child: Icon(placeIcon(place.category), size: iconSize * 2.4, color: Colors.white.withValues(alpha: 0.13)),
+            ),
+            Center(child: Icon(placeIcon(place.category), size: iconSize, color: Colors.white)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A place in a grid, square like the events: picture, name, category, distance
+class PlaceTile extends StatelessWidget {
+  final PlaceCard place;
+  const PlaceTile({super.key, required this.place});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final p = place;
+    return ZCard(
+      padding: const EdgeInsets.all(8),
+      onTap: () => openPlace(context, p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Stack(
+            children: [
+              AspectRatio(aspectRatio: 1, child: PlaceVisual(place: p)),
+              if (p.distance != null)
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: ZPill(distanceText(p.distance!), color: ZColors.card, textColor: ZColors.ink),
+                ),
+              if (p.partner)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: ZPill(s.partnerBadge, color: ZColors.orange, textColor: ZColors.onOrange),
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+            child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: zText(ZSize.body, weight: ZWeight.bold, height: 1.25)),
+          ),
+          const Spacer(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+            child: Text(
+              [p.categoryLabel, ?p.commune].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: zText(ZSize.small, color: ZColors.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Two columns of square place cards, as the events of the home screen
+Widget placesGrid(List<PlaceCard> places) => SliverPadding(
+  padding: const EdgeInsets.symmetric(horizontal: 24),
+  sliver: SliverGrid.builder(
+    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: 2,
+      mainAxisSpacing: 14,
+      crossAxisSpacing: 14,
+      childAspectRatio: 0.68,
+    ),
+    itemCount: places.length,
+    itemBuilder: (_, i) => PlaceTile(place: places[i]),
+  ),
+);
+
 void openPlace(BuildContext context, PlaceCard p) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaceScreen(placeId: p.id, preview: p)));
 
@@ -220,14 +336,7 @@ class _PlacesScreenState extends ConsumerState<PlacesScreen> {
                       child: ZMessage(icon: Icons.location_off_rounded, title: s.noPlaces, text: s.noPlacesText),
                     )
                   else ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      sliver: SliverList.separated(
-                        itemCount: _places.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (_, i) => PlaceRow(place: _places[i]),
-                      ),
-                    ),
+                    placesGrid(_places),
                     if (_next != null)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -264,12 +373,7 @@ class PlaceRow extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       child: Row(
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(color: ZColors.orangeSoft, borderRadius: BorderRadius.circular(14)),
-            child: Icon(placeIcon(p.category), color: ZColors.orangeText),
-          ),
+          SizedBox(width: 64, height: 64, child: PlaceVisual(place: p, iconSize: 26)),
           const SizedBox(width: 14),
           Expanded(
             child: Column(

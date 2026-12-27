@@ -1,12 +1,16 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
+import { MAX_IMAGE_PIXELS } from '../common/image-limits';
 import {
   CATEGORIES, CATEGORY_KEYS, COMMUNES, SOURCES, boundsAround, defaultCategory, distanceMeters, normalizeName, normalizePhone,
   searchScore, similarity,
 } from './places.core';
 import { Plan, applyPlan, categoryOf, rollbackPlan } from './places.import';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const sharp: typeof import('sharp').default = require('sharp');
 const LABEL = new Map(CATEGORIES.map((c) => [c.key, c.label]));
 /** At comparable distance a partner place comes first (LIE-07): it counts as this much closer */
 const PARTNER_BOOST_METERS = Number(process.env.PLACES_PARTNER_BOOST_METERS) || 150;
@@ -21,19 +25,19 @@ type Who = { id: string };
 
 @Injectable()
 export class PlacesService {
-  private searchCache: { at: number; rows: { id: string; name: string; category: string; commune: string | null; latitude: number; longitude: number; partner: boolean }[] } | null = null;
+  private searchCache: { at: number; rows: { id: string; name: string; category: string; commune: string | null; latitude: number; longitude: number; partner: boolean; photoUrl: string | null }[] } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storage?: StorageService) {}
 
   /** The app and the site show places only once the team turns PLACES_ENABLED on */
   static enabled() {
     return process.env.PLACES_ENABLED === 'true';
   }
 
-  private card(p: { id: string; name: string; category: string; commune: string | null; latitude: number; longitude: number; partner: boolean }, from?: { lat: number; lon: number }) {
+  private card(p: { id: string; name: string; category: string; commune: string | null; latitude: number; longitude: number; partner: boolean; photoUrl?: string | null }, from?: { lat: number; lon: number }) {
     return {
       id: p.id, name: p.name, category: p.category, categoryLabel: LABEL.get(p.category) ?? p.category,
-      commune: p.commune, latitude: p.latitude, longitude: p.longitude, partner: p.partner,
+      commune: p.commune, latitude: p.latitude, longitude: p.longitude, partner: p.partner, photoUrl: p.photoUrl ?? null,
       distance: from ? Math.round(distanceMeters(from.lat, from.lon, p.latitude, p.longitude)) : null,
     };
   }
@@ -64,7 +68,7 @@ export class PlacesService {
         longitude: { gte: b.west, lte: b.east },
         ...(q.category && CATEGORY_KEYS.has(q.category) ? { category: q.category } : {}),
       },
-      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true },
+      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true, photoUrl: true },
     });
     const ranked = rows
       .map((p) => ({ p, d: distanceMeters(from.lat, from.lon, p.latitude, p.longitude) }))
@@ -91,7 +95,7 @@ export class PlacesService {
         longitude: { gte: q.west, lte: q.east },
         ...(q.category && CATEGORY_KEYS.has(q.category) ? { category: q.category } : {}),
       },
-      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true },
+      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true, photoUrl: true },
       take: 10000,
     });
     const zoom = Math.max(0, Math.min(22, Math.round(q.zoom || 12)));
@@ -147,7 +151,7 @@ export class PlacesService {
     if (this.searchCache && Date.now() - this.searchCache.at < SEARCH_CACHE_MS) return this.searchCache.rows;
     const rows = await this.prisma.place.findMany({
       where: { status: 'ACTIVE' },
-      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true },
+      select: { id: true, name: true, category: true, commune: true, latitude: true, longitude: true, partner: true, photoUrl: true },
     });
     this.searchCache = { at: Date.now(), rows };
     return rows;
@@ -195,7 +199,7 @@ export class PlacesService {
         where, orderBy: [{ updatedAt: 'desc' }], skip: (page - 1) * limit, take: limit,
         select: {
           id: true, name: true, category: true, commune: true, address: true, phone: true, latitude: true, longitude: true,
-          status: true, partner: true, hiddenAt: true, hiddenReason: true, lockedFields: true, updatedAt: true,
+          status: true, partner: true, photoUrl: true, hiddenAt: true, hiddenReason: true, lockedFields: true, updatedAt: true,
           sources: { select: { source: true } },
         },
       }),
@@ -258,6 +262,34 @@ export class PlacesService {
     await this.audit(who, 'place.update', id, Object.fromEntries(Object.keys(data).map((k) => [k, (p as any)[k]])), data);
     this.searchCache = null;
     return updated;
+  }
+
+  /** The team's photo of a place (JPEG, PNG or WebP, 5 MB max): shown on its card and page */
+  async setPhoto(id: string, file: { buffer: Buffer; mimetype: string }, who: Who) {
+    if (!this.storage) throw new BadRequestException('Stockage indisponible');
+    const p = await this.prisma.place.findUnique({ where: { id }, select: { photoUrl: true } });
+    if (!p) throw new NotFoundException('Lieu introuvable');
+    this.storage.validateFileType(file.mimetype, ['image/jpeg', 'image/png', 'image/webp']);
+    this.storage.validateFileSize(file.buffer.length, 5 * 1024 * 1024);
+    const meta = await sharp(file.buffer).metadata().catch(() => null);
+    if (!meta?.width || !meta?.height) throw new BadRequestException('Image illisible');
+    if (meta.width * meta.height > MAX_IMAGE_PIXELS) throw new BadRequestException('Image trop grande : 60 millions de pixels au maximum');
+    // Light for the app's cards: 1200 px on the long side, JPEG
+    const buffer = await sharp(file.buffer).rotate().resize(1200, 1200, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+    const stored = await this.storage.uploadBuffer(buffer, `${id}-${Date.now()}.jpg`, 'image/jpeg', 'places');
+    await this.prisma.place.update({ where: { id }, data: { photoUrl: stored.url } });
+    await this.audit(who, 'place.photo', id, { photoUrl: p.photoUrl }, { photoUrl: stored.url });
+    this.searchCache = null;
+    return { id, photoUrl: stored.url };
+  }
+
+  async removePhoto(id: string, who: Who) {
+    const p = await this.prisma.place.findUnique({ where: { id }, select: { photoUrl: true } });
+    if (!p) throw new NotFoundException('Lieu introuvable');
+    await this.prisma.place.update({ where: { id }, data: { photoUrl: null } });
+    await this.audit(who, 'place.photo', id, { photoUrl: p.photoUrl }, { photoUrl: null });
+    this.searchCache = null;
+    return { id, photoUrl: null };
   }
 
   // ─── Imports (BO-04) ────────────────────────────────────────────────────────

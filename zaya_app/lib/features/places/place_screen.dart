@@ -44,16 +44,14 @@ class PlaceScreen extends ConsumerWidget {
           : ListView(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 40),
               children: [
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: PlaceVisual(place: p, radius: BorderRadius.circular(18), iconSize: 72),
+                ),
+                const SizedBox(height: 18),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(color: ZColors.orangeSoft, borderRadius: BorderRadius.circular(18)),
-                      child: Icon(placeIcon(p.category), size: 30, color: ZColors.orangeText),
-                    ),
-                    const SizedBox(width: 16),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
