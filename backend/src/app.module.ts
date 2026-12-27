@@ -24,6 +24,7 @@ import { EventsModule } from './events/events.module';
 import { BillingModule } from './billing/billing.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { CustomerModule } from './customer/customer.module';
+import { PlacesModule } from './places/places.module';
 import { TicketsModule } from './tickets/tickets.module';
 import { ControllersModule } from './controllers-mgmt/controllers.module';
 import { ValidationModule } from './validation/validation.module';
@@ -108,6 +109,7 @@ import { SecurityMiddleware } from './common/middleware/security.middleware';
     BillingModule,
     PrivacyModule,
     CustomerModule,
+    PlacesModule,
   ],
   controllers: [AppController],
   providers: [
