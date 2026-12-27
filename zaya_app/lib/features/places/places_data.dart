@@ -280,8 +280,8 @@ Future<({List<PlaceCard> places, List<PlaceCluster> clusters})> fetchMap({
   );
 }
 
-/// A Google Maps key is built into the app (iOS asks the native side; Android always has the
-/// manifest entry). Without one the map would crash: « Lieux » then shows the list only.
+/// A Google Maps key is built into the app (asked to the native side: Info.plist on iOS, the
+/// manifest on Android). Without one the map would crash or stay grey: « Lieux » shows the list.
 final mapAvailableProvider = FutureProvider<bool>((ref) async {
   try {
     return await const MethodChannel('zaya/maps').invokeMethod<bool>('hasKey') ?? false;
