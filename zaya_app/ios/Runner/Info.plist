@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ZAYA utilise ta position pour te montrer les lieux et les sorties les plus proches de toi.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Development builds talk to a backend on the Mac over Wi-Fi (http); the internet stays https-only -->
