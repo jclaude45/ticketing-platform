@@ -7,6 +7,8 @@ import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../places/places_data.dart';
+import '../places/places_screen.dart';
 import 'events_data.dart';
 import 'home_screen.dart';
 
@@ -191,8 +193,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
           if (_filtering)
             ..._results(s)
-          else
+          else ...[
+            if (ref.watch(placesMetaProvider).valueOrNull != null) _placesEntry(s),
             ..._highlights(s),
+          ],
           const SliverToBoxAdapter(child: SizedBox(height: 28)),
         ],
       ),
@@ -207,8 +211,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       maxPrice: _maxPrice,
     );
     final events = ref.watch(eventsProvider(query));
+    // Places by name too, once the places are open (LIE-04)
+    final places = _search.length >= 2 && ref.watch(placesMetaProvider).valueOrNull != null
+        ? ref.watch(placeSearchProvider(_search)).valueOrNull?.places ?? const <PlaceCard>[]
+        : const <PlaceCard>[];
     return [
-      SliverToBoxAdapter(child: ZSection(s.results)),
+      if (places.isNotEmpty) ...[
+        SliverToBoxAdapter(child: ZSection(s.placesSection)),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          sliver: SliverList.separated(
+            itemCount: places.length > 5 ? 5 : places.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (_, i) => PlaceRow(place: places[i]),
+          ),
+        ),
+      ],
+      SliverToBoxAdapter(child: ZSection(places.isNotEmpty ? s.eventsSection : s.results)),
       ...events.when(
         loading: () => [
           const SliverToBoxAdapter(
@@ -233,6 +252,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ),
     ];
   }
+
+  /// « Lieux autour de moi »: opens the list of the city's places, nearest first
+  Widget _placesEntry(S s) => SliverToBoxAdapter(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 26, 24, 0),
+      child: ZCard(
+        color: ZColors.orangeSoft,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PlacesScreen())),
+        child: Row(
+          children: [
+            Icon(Icons.near_me_rounded, color: ZColors.orangeText, size: 28),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.placesNearMe, style: zText(ZSize.title, weight: ZWeight.bold)),
+                  const SizedBox(height: 3),
+                  Text(s.placesNearMeText, style: zText(ZSize.small, color: ZColors.muted)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: ZColors.orangeText),
+          ],
+        ),
+      ),
+    ),
+  );
 
   List<Widget> _highlights(S s) {
     final h = ref.watch(highlightsProvider);

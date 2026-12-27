@@ -457,6 +457,44 @@ class S {
   );
   String get errGeneric =>
       _l('Une erreur inattendue est survenue.', 'Libunga moko esalemi.');
+
+  // Places of the city (lot N1)
+  String get placesTitle => _l('Lieux', 'Bisika');
+  String get placesOverline => _l('Autour de toi', 'Pene na yo');
+  String get placesNearMe => _l('Lieux autour de moi', 'Bisika pene na ngai');
+  String get placesNearMeText => _l(
+    'Bars, lounges, salles, restos… du plus proche au plus loin.',
+    'Ba bar, ba lounge, ba salle, ba resto… oyo ya pene liboso.',
+  );
+  String get allCategories => _l('Tout', 'Nyonso');
+  String withinDistance(String d) => _l('À moins de $d', 'Na se ya $d');
+  String aroundCommune(String c) => _l('Autour de $c', 'Pene na $c');
+  String get aroundMe => _l('Autour de moi', 'Pene na ngai');
+  String get chooseCommune => _l('Choisis ta commune', 'Pona komini na yo');
+  String get locationOff => _l(
+    'Sans ta position, la liste part du centre de la commune choisie.',
+    'Soki esika ozali eyebani te, liste ebandi na katikati ya komini oponi.',
+  );
+  String get noPlaces => _l('Aucun lieu dans ce rayon', 'Esika moko te na distance oyo');
+  String get noPlacesText => _l('Élargis la distance ou change de catégorie.', 'Bakisa distance to bongola lolenge.');
+  String get loadMore => _l('Voir plus', 'Komona mingi');
+  String get placeTitle => _l('Lieu', 'Esika');
+  String get directions => _l('Itinéraire', 'Nzela');
+  String get call => _l('Appeler', 'Kobenga');
+  String get website => _l('Site web', 'Site web');
+  String get share => _l('Partager', 'Kokabola');
+  String get upcomingHere => _l('À venir ici', 'Ekoya awa');
+  String get noEventsHere => _l('Aucun événement annoncé ici pour l’instant.', 'Feti moko te esakolami awa sikoyo.');
+  String get partnerBadge => _l('Partenaire ZAYA', 'Moninga ya ZAYA');
+  String get dataSources => _l('Sources des données', 'Esika ba données euti');
+  String get dataSourcesText => _l(
+    'Les lieux affichés viennent de jeux de données ouverts, complétés et vérifiés par l’équipe ZAYA. Leurs licences demandent de les citer :',
+    'Bisika emonisami euti na ba données ya polele, ekokisami mpe etalami na ekipe ya ZAYA. Ba licence na yango esengi kotanga yango :',
+  );
+  String get placesSection => _l('Lieux', 'Bisika');
+  String get eventsSection => _l('Événements', 'Bafeti');
+  String sharePlaceText(String name, String url) => _l('$name, à Kinshasa : $url', '$name, na Kinshasa : $url');
+
 }
 
 class _SDelegate extends LocalizationsDelegate<S> {

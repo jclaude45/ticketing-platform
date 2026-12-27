@@ -9,6 +9,8 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/sign_in_screens.dart';
+import '../places/places_data.dart';
+import '../places/sources_screen.dart';
 
 /// « Profil »: language (also without an account), name, consents, sign-out, deletion
 class ProfileScreen extends ConsumerWidget {
@@ -76,6 +78,24 @@ class ProfileScreen extends ConsumerWidget {
           ),
           ZSection(s.language),
           const _LanguagePicker(),
+          // LIE-10: the open data sources' attributions, once the places are shown
+          if (ref.watch(placesMetaProvider).valueOrNull != null) ...[
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: ZCard(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SourcesScreen())),
+                child: Row(
+                  children: [
+                    Icon(Icons.dataset_outlined, color: ZColors.muted),
+                    const SizedBox(width: 14),
+                    Expanded(child: Text(s.dataSources, style: zText(ZSize.title, weight: ZWeight.semibold))),
+                    Icon(Icons.chevron_right_rounded, color: ZColors.muted),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (customer != null) ...[
             ZSection(s.consents, subtitle: s.consentsHelp),
             Padding(

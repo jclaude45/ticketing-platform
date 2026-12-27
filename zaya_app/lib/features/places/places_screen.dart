@@ -1,0 +1,301 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/i18n.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import 'place_screen.dart';
+import 'places_data.dart';
+
+/// Icon of each ZAYA category
+IconData placeIcon(String category) => switch (category) {
+  'bar' => Icons.local_bar_rounded,
+  'lounge' => Icons.nightlife_rounded,
+  'restaurant' => Icons.restaurant_rounded,
+  'cafe' => Icons.local_cafe_rounded,
+  'hotel' => Icons.hotel_rounded,
+  'hall' => Icons.celebration_rounded,
+  'worship' => Icons.church_rounded,
+  'sport' => Icons.stadium_rounded,
+  'culture' => Icons.museum_rounded,
+  'outdoor' => Icons.park_rounded,
+  _ => Icons.place_rounded,
+};
+
+void openPlace(BuildContext context, PlaceCard p) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaceScreen(placeId: p.id, preview: p)));
+
+/// « Lieux »: the places of the city around the buyer, nearest first (LIE-01, LIE-03). Without
+/// the phone's position, around the centre of the chosen commune.
+// TODO(question-ouverte): map view (LIE-02) once the map is chosen (Google Maps or MapLibre)
+class PlacesScreen extends ConsumerStatefulWidget {
+  const PlacesScreen({super.key});
+
+  @override
+  ConsumerState<PlacesScreen> createState() => _PlacesScreenState();
+}
+
+class _PlacesScreenState extends ConsumerState<PlacesScreen> {
+  String? _category;
+  int _radius = 3000;
+  String _commune = 'Gombe';
+  bool _useCommune = false;
+
+  final List<PlaceCard> _places = [];
+  String? _next;
+  bool _loading = false;
+  Object? _error;
+  PlacesQuery? _loaded;
+
+  PlacesQuery _query(({double lat, double lon})? pos) {
+    final here = pos != null && !_useCommune;
+    return PlacesQuery(
+      lat: here ? pos.lat : null,
+      lon: here ? pos.lon : null,
+      commune: here ? null : _commune,
+      category: _category,
+      radius: _radius,
+    );
+  }
+
+  Future<void> _load(PlacesQuery q, {bool more = false}) async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+      if (!more) {
+        _places.clear();
+        _next = null;
+      }
+      _loaded = q;
+    });
+    try {
+      final page = await fetchPlaces(q, cursor: more ? _next : null);
+      if (!mounted || _loaded != q) return;
+      setState(() {
+        _places.addAll(page.places);
+        _next = page.nextCursor;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _pickCommune(PlacesMeta meta, bool hasPosition) async {
+    final s = S.of(context);
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            children: [
+              Text(s.chooseCommune, style: zText(ZSize.h2, weight: ZWeight.bold)),
+              const SizedBox(height: 8),
+              if (hasPosition)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.my_location_rounded, color: ZColors.orange),
+                  title: Text(s.aroundMe, style: zText(ZSize.title, weight: ZWeight.medium)),
+                  trailing: !_useCommune ? const Icon(Icons.check_rounded, color: ZColors.orange) : null,
+                  onTap: () => Navigator.pop(ctx, ''),
+                ),
+              for (final (name, _, _) in meta.communes)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(name, style: zText(ZSize.title, weight: ZWeight.medium)),
+                  trailing: (_useCommune || !hasPosition) && name == _commune
+                      ? const Icon(Icons.check_rounded, color: ZColors.orange)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, name),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (picked.isEmpty) {
+        _useCommune = false;
+      } else {
+        _useCommune = true;
+        _commune = picked;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final meta = ref.watch(placesMetaProvider).valueOrNull;
+    final position = ref.watch(positionProvider);
+    final pos = position.valueOrNull;
+    final locating = position.isLoading;
+    if (!locating && meta != null) {
+      final q = _query(pos);
+      if (q != _loaded) WidgetsBinding.instance.addPostFrameCallback((_) => _load(q));
+    }
+    final aroundLabel = pos != null && !_useCommune ? s.aroundMe : s.aroundCommune(_commune);
+
+    return Scaffold(
+      appBar: zAppBar(s.placesTitle),
+      body: meta == null || locating
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              color: ZColors.orange,
+              onRefresh: () => _load(_query(pos)),
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                      child: Row(
+                        children: [
+                          ZChip(
+                            soft: true,
+                            selected: true,
+                            label: aroundLabel,
+                            onTap: () => _pickCommune(meta, pos != null),
+                          ),
+                          const SizedBox(width: 8),
+                          for (final d in meta.distances) ...[
+                            ZChip(
+                              soft: true,
+                              selected: _radius == d,
+                              label: s.withinDistance(distanceText(d)),
+                              onTap: () => setState(() => _radius = d),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                      child: Row(
+                        children: [
+                          ZChip(
+                            label: s.allCategories,
+                            selected: _category == null,
+                            onTap: () => setState(() => _category = null),
+                          ),
+                          for (final (key, label) in meta.categories) ...[
+                            const SizedBox(width: 8),
+                            ZChip(
+                              label: label,
+                              selected: _category == key,
+                              onTap: () => setState(() => _category = _category == key ? null : key),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (pos == null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+                        child: Text(s.locationOff, style: zText(ZSize.small, color: ZColors.muted)),
+                      ),
+                    ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                  if (_error != null && _places.isEmpty)
+                    SliverToBoxAdapter(child: ZMessage.error(_error!, () => _load(_query(pos))))
+                  else if (_loading && _places.isEmpty)
+                    const SliverToBoxAdapter(
+                      child: Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
+                    )
+                  else if (_places.isEmpty)
+                    SliverToBoxAdapter(
+                      child: ZMessage(icon: Icons.location_off_rounded, title: s.noPlaces, text: s.noPlacesText),
+                    )
+                  else ...[
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      sliver: SliverList.separated(
+                        itemCount: _places.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) => PlaceRow(place: _places[i]),
+                      ),
+                    ),
+                    if (_next != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                          child: ZButton(
+                            label: s.loadMore,
+                            style: ZButtonStyle.secondary,
+                            height: 46,
+                            loading: _loading,
+                            onPressed: () => _load(_query(pos), more: true),
+                          ),
+                        ),
+                      ),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 32)),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+/// A place in a list: category icon, name, category, commune, distance, partner badge
+class PlaceRow extends StatelessWidget {
+  final PlaceCard place;
+  const PlaceRow({super.key, required this.place});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final p = place;
+    return ZCard(
+      onTap: () => openPlace(context, p),
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(color: ZColors.orangeSoft, borderRadius: BorderRadius.circular(14)),
+            child: Icon(placeIcon(p.category), color: ZColors.orangeText),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: zText(ZSize.title, weight: ZWeight.bold)),
+                const SizedBox(height: 3),
+                Text(
+                  [p.categoryLabel, ?p.commune].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: zText(ZSize.small, color: ZColors.muted),
+                ),
+                if (p.partner) ...[
+                  const SizedBox(height: 6),
+                  ZPill(s.partnerBadge, color: ZColors.orange, textColor: ZColors.onOrange),
+                ],
+              ],
+            ),
+          ),
+          if (p.distance != null) ...[
+            const SizedBox(width: 10),
+            Text(distanceText(p.distance!), style: zText(ZSize.small, weight: ZWeight.semibold, color: ZColors.orangeText)),
+          ],
+        ],
+      ),
+    );
+  }
+}
