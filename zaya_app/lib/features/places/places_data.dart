@@ -16,6 +16,9 @@ class PlaceCard {
   final double longitude;
   final bool partner;
 
+  /// ZAYA's own photo of the place, if the team or the manager sent one
+  final String? photoUrl;
+
   /// Metres from the point the list starts from; null when unknown
   final int? distance;
 
@@ -28,6 +31,7 @@ class PlaceCard {
     required this.latitude,
     required this.longitude,
     this.partner = false,
+    this.photoUrl,
     this.distance,
   });
 
@@ -40,6 +44,7 @@ class PlaceCard {
     latitude: (j['latitude'] as num).toDouble(),
     longitude: (j['longitude'] as num).toDouble(),
     partner: j['partner'] == true,
+    photoUrl: j['photoUrl'] as String?,
     distance: (j['distance'] as num?)?.toInt(),
   );
 }
@@ -96,6 +101,7 @@ class PlaceDetail extends PlaceCard {
     required super.latitude,
     required super.longitude,
     super.partner,
+    super.photoUrl,
     super.distance,
     this.address,
     this.phone,
@@ -116,6 +122,7 @@ class PlaceDetail extends PlaceCard {
       latitude: c.latitude,
       longitude: c.longitude,
       partner: c.partner,
+      photoUrl: c.photoUrl,
       distance: c.distance,
       address: j['address'] as String?,
       phone: j['phone'] as String?,

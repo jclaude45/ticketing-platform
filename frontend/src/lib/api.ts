@@ -953,6 +953,7 @@ export interface AdminPlace {
   longitude: number;
   status: 'ACTIVE' | 'HIDDEN' | 'CLOSED';
   partner: boolean;
+  photoUrl: string | null;
   hiddenAt: string | null;
   hiddenReason: string | null;
   lockedFields: string[];
@@ -1012,6 +1013,13 @@ export const moderationApi = {
   showPlace: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/${id}/show`)),
   updatePlace: async (id: string, body: Partial<Pick<AdminPlace, 'name' | 'category' | 'commune' | 'address' | 'phone' | 'latitude' | 'longitude'>>) =>
     data<AdminPlace>(await apiClient.patch(`/admin/places/${id}`, body)),
+  setPlacePhoto: async (id: string, file: File) => {
+    const form = new FormData();
+    form.append('photo', file);
+    // No JSON Content-Type: the browser sets multipart/form-data with its boundary
+    return data<{ photoUrl: string }>(await apiClient.post(`/admin/places/${id}/photo`, form, { headers: { 'Content-Type': undefined } }));
+  },
+  removePlacePhoto: async (id: string) => data<unknown>(await apiClient.delete(`/admin/places/${id}/photo`)),
   imports: async () => data<ImportRunRow[]>(await apiClient.get('/admin/places/imports')),
   publishImport: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/imports/${id}/publish`)),
   rollbackImport: async (id: string) => data<unknown>(await apiClient.post(`/admin/places/imports/${id}/rollback`)),
