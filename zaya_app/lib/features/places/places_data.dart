@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -245,3 +246,46 @@ final placeSearchProvider = FutureProvider.autoDispose.family<({List<PlaceCard> 
 /// « 350 m », « 1,2 km »
 String distanceText(int meters) =>
     meters < 1000 ? '$meters m' : '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+
+/// A group of nearby places on the zoomed-out map
+class PlaceCluster {
+  final double latitude;
+  final double longitude;
+  final int count;
+  const PlaceCluster(this.latitude, this.longitude, this.count);
+}
+
+/// The visible places of a map area: single places, and groups when zoomed out (LIE-02)
+Future<({List<PlaceCard> places, List<PlaceCluster> clusters})> fetchMap({
+  required double south,
+  required double west,
+  required double north,
+  required double east,
+  required double zoom,
+  String? category,
+}) async {
+  final j = await ApiClient.instance.get('/places/map', query: {
+    'south': south,
+    'west': west,
+    'north': north,
+    'east': east,
+    'zoom': zoom.round(),
+    'category': ?category,
+  }) as Map<String, dynamic>;
+  return (
+    places: ((j['places'] as List?) ?? const []).map((e) => PlaceCard.fromJson(e as Map<String, dynamic>)).toList(),
+    clusters: ((j['clusters'] as List?) ?? const [])
+        .map((c) => PlaceCluster((c['latitude'] as num).toDouble(), (c['longitude'] as num).toDouble(), (c['count'] as num).toInt()))
+        .toList(),
+  );
+}
+
+/// A Google Maps key is built into the app (asked to the native side: Info.plist on iOS, the
+/// manifest on Android). Without one the map would crash or stay grey: « Lieux » shows the list.
+final mapAvailableProvider = FutureProvider<bool>((ref) async {
+  try {
+    return await const MethodChannel('zaya/maps').invokeMethod<bool>('hasKey') ?? false;
+  } catch (_) {
+    return false;
+  }
+});

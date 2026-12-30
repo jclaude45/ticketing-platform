@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/format.dart';
 import '../../core/i18n.dart';
+import '../../core/navigation.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../places/places_data.dart';
@@ -252,7 +253,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       padding: const EdgeInsets.fromLTRB(24, 26, 24, 0),
       child: ZCard(
         color: ZColors.orangeSoft,
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PlacesScreen())),
+        onTap: () => ref.read(homeTabProvider.notifier).state = HomeTab.places,
         child: Row(
           children: [
             Icon(Icons.near_me_rounded, color: ZColors.orangeText, size: 28),

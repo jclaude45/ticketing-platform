@@ -5,6 +5,7 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'place_screen.dart';
+import 'places_map.dart';
 import 'places_data.dart';
 
 /// Icon of each ZAYA category
@@ -141,11 +142,12 @@ Widget placesGrid(List<PlaceCard> places) => SliverPadding(
 void openPlace(BuildContext context, PlaceCard p) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaceScreen(placeId: p.id, preview: p)));
 
-/// « Lieux »: the places of the city around the buyer, nearest first (LIE-01, LIE-03). Without
-/// the phone's position, around the centre of the chosen commune.
-// TODO(question-ouverte): map view (LIE-02) once the map is chosen (Google Maps or MapLibre)
+/// « Lieux »: the places of the city around the buyer, on the map (LIE-02) or as a list nearest
+/// first (LIE-01, LIE-03). Without the phone's position, around the centre of the chosen commune.
+/// It is a tab of the home shell (`asTab`) or a page of its own.
 class PlacesScreen extends ConsumerStatefulWidget {
-  const PlacesScreen({super.key});
+  final bool asTab;
+  const PlacesScreen({super.key, this.asTab = false});
 
   @override
   ConsumerState<PlacesScreen> createState() => _PlacesScreenState();
@@ -154,6 +156,7 @@ class PlacesScreen extends ConsumerStatefulWidget {
 class _PlacesScreenState extends ConsumerState<PlacesScreen> {
   String? _category;
   int _radius = 3000;
+  bool _showMap = true;
   String _commune = 'Gombe';
   bool _useCommune = false;
 
@@ -253,109 +256,164 @@ class _PlacesScreenState extends ConsumerState<PlacesScreen> {
     final position = ref.watch(positionProvider);
     final pos = position.valueOrNull;
     final locating = position.isLoading;
-    if (!locating && meta != null) {
+    // No map key in this build: the list only
+    final mapOk = ref.watch(mapAvailableProvider).valueOrNull ?? false;
+    final showMap = _showMap && mapOk;
+    if (!locating && meta != null && !showMap) {
       final q = _query(pos);
       if (q != _loaded) WidgetsBinding.instance.addPostFrameCallback((_) => _load(q));
     }
-    final aroundLabel = pos != null && !_useCommune ? s.aroundMe : s.aroundCommune(_commune);
+    final here = pos != null && !_useCommune;
+    final aroundLabel = here ? s.aroundMe : s.aroundCommune(_commune);
+    final centre = here
+        ? (pos.lat, pos.lon)
+        : () {
+            final c = meta?.communes.where((c) => c.$1 == _commune).firstOrNull;
+            return c == null ? (-4.305, 15.305) : (c.$2, c.$3);
+          }();
 
-    return Scaffold(
-      appBar: zAppBar(s.placesTitle),
-      body: meta == null || locating
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              color: ZColors.orange,
-              onRefresh: () => _load(_query(pos)),
-              child: CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                      child: Row(
-                        children: [
-                          ZChip(
-                            soft: true,
-                            selected: true,
-                            label: aroundLabel,
-                            onTap: () => _pickCommune(meta, pos != null),
-                          ),
-                          const SizedBox(width: 8),
-                          for (final d in meta.distances) ...[
-                            ZChip(
-                              soft: true,
-                              selected: _radius == d,
-                              label: s.withinDistance(distanceText(d)),
-                              onTap: () => setState(() => _radius = d),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                        ],
-                      ),
-                    ),
+    final toggle = Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: ZColors.surface, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (map, icon, label) in [(true, Icons.map_rounded, s.mapView), (false, Icons.view_list_rounded, s.listView)])
+            Material(
+              color: _showMap == map ? ZColors.orange : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _showMap = map),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 18, color: _showMap == map ? ZColors.onOrange : ZColors.ink),
+                      const SizedBox(width: 6),
+                      Text(label, style: zText(ZSize.small, weight: ZWeight.semibold, color: _showMap == map ? ZColors.onOrange : ZColors.ink)),
+                    ],
                   ),
-                  SliverToBoxAdapter(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-                      child: Row(
-                        children: [
-                          ZChip(
-                            label: s.allCategories,
-                            selected: _category == null,
-                            onTap: () => setState(() => _category = null),
-                          ),
-                          for (final (key, label) in meta.categories) ...[
-                            const SizedBox(width: 8),
-                            ZChip(
-                              label: label,
-                              selected: _category == key,
-                              onTap: () => setState(() => _category = _category == key ? null : key),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (pos == null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-                        child: Text(s.locationOff, style: zText(ZSize.small, color: ZColors.muted)),
-                      ),
-                    ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                  if (_error != null && _places.isEmpty)
-                    SliverToBoxAdapter(child: ZMessage.error(_error!, () => _load(_query(pos))))
-                  else if (_loading && _places.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
-                    )
-                  else if (_places.isEmpty)
-                    SliverToBoxAdapter(
-                      child: ZMessage(icon: Icons.location_off_rounded, title: s.noPlaces, text: s.noPlacesText),
-                    )
-                  else ...[
-                    placesGrid(_places),
-                    if (_next != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                          child: ZButton(
-                            label: s.loadMore,
-                            style: ZButtonStyle.secondary,
-                            height: 46,
-                            loading: _loading,
-                            onPressed: () => _load(_query(pos), more: true),
-                          ),
-                        ),
-                      ),
-                  ],
-                  const SliverToBoxAdapter(child: SizedBox(height: 32)),
-                ],
+                ),
               ),
             ),
+        ],
+      ),
     );
+
+    final filters = meta == null
+        ? const SizedBox.shrink()
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                child: Row(
+                  children: [
+                    ZChip(soft: true, selected: true, label: aroundLabel, onTap: () => _pickCommune(meta, pos != null)),
+                    if (!showMap)
+                      for (final d in meta.distances) ...[
+                        const SizedBox(width: 8),
+                        ZChip(
+                          soft: true,
+                          selected: _radius == d,
+                          label: s.withinDistance(distanceText(d)),
+                          onTap: () => setState(() => _radius = d),
+                        ),
+                      ],
+                  ],
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(24, 10, 24, 12),
+                child: Row(
+                  children: [
+                    ZChip(label: s.allCategories, selected: _category == null, onTap: () => setState(() => _category = null)),
+                    for (final (key, label) in meta.categories) ...[
+                      const SizedBox(width: 8),
+                      ZChip(
+                        label: label,
+                        selected: _category == key,
+                        onTap: () => setState(() => _category = _category == key ? null : key),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+
+    final Widget content;
+    if (meta == null || locating) {
+      content = const Center(child: CircularProgressIndicator());
+    } else if (showMap) {
+      content = PlacesMap(latitude: centre.$1, longitude: centre.$2, category: _category, showMyLocation: pos != null);
+    } else {
+      content = RefreshIndicator(
+        color: ZColors.orange,
+        onRefresh: () => _load(_query(pos)),
+        child: CustomScrollView(
+          slivers: [
+            if (pos == null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Text(s.locationOff, style: zText(ZSize.small, color: ZColors.muted)),
+                ),
+              ),
+            if (_error != null && _places.isEmpty)
+              SliverToBoxAdapter(child: ZMessage.error(_error!, () => _load(_query(pos))))
+            else if (_loading && _places.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
+              )
+            else if (_places.isEmpty)
+              SliverToBoxAdapter(
+                child: ZMessage(icon: Icons.location_off_rounded, title: s.noPlaces, text: s.noPlacesText),
+              )
+            else ...[
+              placesGrid(_places),
+              if (_next != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                    child: ZButton(
+                      label: s.loadMore,
+                      style: ZButtonStyle.secondary,
+                      height: 46,
+                      loading: _loading,
+                      onPressed: () => _load(_query(pos), more: true),
+                    ),
+                  ),
+                ),
+            ],
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+          ],
+        ),
+      );
+    }
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.asTab) ZPageHeader(overline: s.placesOverline, title: s.placesTitle, trailing: mapOk ? toggle : null),
+        filters,
+        Expanded(child: content),
+      ],
+    );
+    return widget.asTab
+        ? SafeArea(bottom: false, child: body)
+        : Scaffold(
+            appBar: AppBar(
+              titleSpacing: 0,
+              leading: const BackButton(),
+              title: Text(s.placesTitle),
+              actions: [if (mapOk) Padding(padding: const EdgeInsets.only(right: 16), child: toggle)],
+            ),
+            body: body,
+          );
   }
 }
 

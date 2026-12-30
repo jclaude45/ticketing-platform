@@ -1,0 +1,5 @@
+# Copy to key.properties (never commit it) and fill in. Backup of the real one: ~/.zaya-keys
+storePassword=
+keyPassword=
+keyAlias=zaya-app
+storeFile=upload-keystore.jks
