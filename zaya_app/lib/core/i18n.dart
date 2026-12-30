@@ -193,6 +193,18 @@ class S {
   String get resend => _l('Renvoyer le code', 'Tinda kode lisusu');
   String resendIn(int s) =>
       _l('Nouveau code dans $s s', 'Kode ya sika na sekonde $s');
+  String welcomeBack(String name) => _l(
+    name.isEmpty ? 'Content de te revoir !' : 'Content de te revoir, $name !',
+    name.isEmpty ? 'Boyei lisusu malamu!' : 'Boyei lisusu malamu, $name!',
+  );
+  String get accountExisted => _l(
+    'Ce numéro avait déjà un compte ZAYA : tu retrouves ton nom et tes billets.',
+    'Nimero oyo ezalaki na kɔ́ntɛ ya ZAYA : ozwi lisusu kombo mpe batike na yo.',
+  );
+  String signedOutElsewhere(bool iphone) => _l(
+    'Ton compte était ouvert sur ${iphone ? 'un iPhone' : 'un téléphone Android'} : il y a été déconnecté. Un compte ne s’ouvre que sur un téléphone à la fois.',
+    'Kɔ́ntɛ na yo ezalaki ya kofungwama na ${iphone ? 'iPhone' : 'telefone Android'} : ebimisami kuna. Kɔ́ntɛ efungwamaka kaka na telefone moko.',
+  );
   String get nameTitle => _l('Comment tu t’appelles ?', 'Kombo na yo nani?');
   String get nameHelp => _l(
     'Ton nom figure sur tes billets nominatifs.',

@@ -160,6 +160,9 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           .read(sessionProvider.notifier)
           .verify(widget.phone, _code.text);
       if (!mounted) return;
+      // A known number: said once, with the phone it was signed out of
+      if (r.returning || r.signedOutOn.isNotEmpty) await _welcomeBack(r);
+      if (!mounted) return;
       if (r.needsName) {
         await Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const NameScreen()),
@@ -172,6 +175,34 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _welcomeBack(VerifyResult r) {
+    final s = S.of(context);
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: ZColors.card,
+        title: Text(s.welcomeBack(r.customer.firstName ?? ''), style: zText(ZSize.h2, weight: ZWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (r.returning) Text(s.accountExisted, style: zText(ZSize.body, height: 1.45)),
+            for (final p in r.signedOutOn.toSet()) ...[
+              const SizedBox(height: 10),
+              Text(s.signedOutElsewhere(p == 'ios'), style: zText(ZSize.body, color: ZColors.muted, height: 1.45)),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('OK', style: zText(ZSize.title, weight: ZWeight.bold, color: ZColors.orangeText)),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _resend() async {
