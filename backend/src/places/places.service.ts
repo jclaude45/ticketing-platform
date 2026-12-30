@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -276,7 +277,8 @@ export class PlacesService {
     if (meta.width * meta.height > MAX_IMAGE_PIXELS) throw new BadRequestException('Image trop grande : 60 millions de pixels au maximum');
     // Light for the app's cards: 1200 px on the long side, JPEG
     const buffer = await sharp(file.buffer).rotate().resize(1200, 1200, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
-    const stored = await this.storage.uploadBuffer(buffer, `${id}-${Date.now()}.jpg`, 'image/jpeg', 'places');
+    // A name of our own: nothing from the request goes into the file path
+    const stored = await this.storage.uploadBuffer(buffer, `${randomUUID()}.jpg`, 'image/jpeg', 'places');
     await this.prisma.place.update({ where: { id }, data: { photoUrl: stored.url } });
     await this.audit(who, 'place.photo', id, { photoUrl: p.photoUrl }, { photoUrl: stored.url });
     this.searchCache = null;
